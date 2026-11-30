@@ -11,8 +11,13 @@
   --border: rgba(0, 0, 0, 0.08);
   --accent: #2563eb;
   --accent-weak: rgba(37, 99, 235, 0.1);
+  /* 选中态文字：accent 压在 --accent-weak 底色上不到 4.5:1，叠底色的文字用这一档 */
+  --accent-text: #1d4ed8;
   --danger: #dc2626;
-  --ok: #16a34a;
+  /* 文字级绿色：工具卡的 ✓ 与连接点共用。完成态工具卡带 0.85 透明度，
+     浅色取值按混合到页面底之后的真实渲染仍满足 4.5:1 定（contrast.test
+     守着这条配对） */
+  --ok: #146c34;
   --warn: #d97706;
   --bubble-user: #2563eb;
   --bubble-user-text: #ffffff;
@@ -40,6 +45,7 @@
     --border: rgba(255, 255, 255, 0.1);
     --accent: #5b8def;
     --accent-weak: rgba(91, 141, 239, 0.18);
+    --accent-text: #7da3f4;
     --ok: #4ade80;
     --warn: #fbbf24;
     --danger: #f87171;
@@ -121,7 +127,7 @@ html, body {
   padding: 0 12px;
   border-radius: 18px;
   background: var(--accent-weak);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 12px;
   font-weight: 600;
 }
@@ -681,6 +687,11 @@ details.reasoning[open] summary::before { content: '▾ '; }
 }
 .c-send:disabled { background: var(--text3); opacity: 0.5; }
 .c-send.stopping { background: var(--danger); }
+/* 暗色的 --danger 是提亮给文字用的 #f87171，白色 ■ 压上去只有 2.8:1；
+   当实心底色时改用浅色的原色，白字 4.8:1。 */
+@media (prefers-color-scheme: dark) {
+  .c-send.stopping { background: #dc2626; }
+}
 .c-meta {
   display: flex;
   align-items: center;
@@ -795,6 +806,8 @@ details.reasoning[open] summary::before { content: '▾ '; }
   color: var(--text3);
   margin: 16px 0 2px;
 }
+/* 面板里的说明行（附件面板的「附件将随下一条消息发送」）：跟在选项之后的小字次级色 */
+.sheet-note { font-size: 12px; line-height: 1.5; color: var(--text3); margin: 10px 2px 0; }
 .effort-row {
   display: flex;
   flex-wrap: wrap;
@@ -816,7 +829,7 @@ details.reasoning[open] summary::before { content: '▾ '; }
   -webkit-tap-highlight-color: transparent;
 }
 .effort-chip:active { background: var(--accent-weak); }
-.effort-chip.on { border-color: var(--accent); color: var(--accent); }
+.effort-chip.on { border-color: var(--accent); color: var(--accent-text); }
 .ws-sub {
   font-size: 12px;
   color: var(--text3);
@@ -984,11 +997,11 @@ details.reasoning[open] summary::before { content: '▾ '; }
 .fs-opt[data-scale="1.125"] .fs-opt-aa { font-size: calc(var(--font-base) * 1.125); }
 .fs-opt[data-scale="1.25"] .fs-opt-aa { font-size: calc(var(--font-base) * 1.25); }
 .fs-opt[data-scale="1.375"] .fs-opt-aa { font-size: calc(var(--font-base) * 1.375); }
-.fs-opt.on { border-color: var(--accent); background: var(--accent-weak); color: var(--accent); }
+.fs-opt.on { border-color: var(--accent); background: var(--accent-weak); color: var(--accent-text); }
 .fs-opt.on .fs-opt-dot { border-color: var(--accent); }
 .fs-opt.on .fs-opt-dot::after { background: var(--accent); }
-.fs-opt.on .fs-opt-aa { color: var(--accent); }
-.fs-opt.on .fs-opt-px { color: var(--accent); }
+.fs-opt.on .fs-opt-aa { color: var(--accent-text); }
+.fs-opt.on .fs-opt-px { color: var(--accent-text); }
 /* 字体族：三个胶囊骑在 effort-row / effort-chip 上，Aa 用各自字体栈预览 */
 .fs-chip {
   flex: 1;
@@ -1180,7 +1193,7 @@ details.reasoning[open] summary::before { content: '▾ '; }
   font-size: calc(14px * var(--font-scale));
   cursor: pointer;
 }
-.q-opt.on { border-color: var(--accent); background: var(--accent-weak); color: var(--accent); }
+.q-opt.on { border-color: var(--accent); background: var(--accent-weak); color: var(--accent-text); }
 .q-custom {
   width: 100%;
   min-height: 40px;
@@ -1193,13 +1206,16 @@ details.reasoning[open] summary::before { content: '▾ '; }
   outline: none;
 }
 .q-custom:focus { border-color: var(--accent); }
+/* 占位符不再用浏览器默认的 #757575：在输入框底色上只有 4.2:1，改走次级文字色 */
+.c-input::placeholder, .q-custom::placeholder { color: var(--text3); opacity: 1; }
 /* iOS Safari 会给字号小于 16px 的输入框自动放大整页；这里对触屏 Safari 兜底
    到 16px，桌面与 Android 不受影响（它们的字仍然随档位）。 */
 @supports (-webkit-touch-callout: none) {
   .c-input, .q-custom { font-size: max(16px, calc(var(--font-base) * var(--font-scale))); }
 }
 
-/* toast */
+/* toast：位置由 app.js 按输入区上沿实时给出（列表页没有输入区时沿用下面的默认偏移）。
+   圆角 16px 而不是胶囊：多行提示不再撑成椭圆。 */
 .mtoast {
   position: fixed;
   left: 50%;
@@ -1208,7 +1224,7 @@ details.reasoning[open] summary::before { content: '▾ '; }
   z-index: 200;
   max-width: 82vw;
   padding: 8px 14px;
-  border-radius: 999px;
+  border-radius: 16px;
   background: rgba(30, 30, 30, 0.92);
   color: #fff;
   font-size: 13px;
@@ -1217,6 +1233,11 @@ details.reasoning[open] summary::before { content: '▾ '; }
   transition: opacity 0.18s ease, transform 0.18s ease;
 }
 .mtoast.show { opacity: 1; transform: translate(-50%, 0); }
+/* 暗色：页面底 #0f1113 与 rgba(30,30,30,.92) 只差 1.1:1，提示几乎融进背景。
+   提亮底色并补一圈边框（边线对页面底约 3:1），白字 13.8:1。 */
+@media (prefers-color-scheme: dark) {
+  .mtoast { background: #2b2d31; border: 1px solid rgba(255, 255, 255, 0.25); }
+}
 
 /* ── misc ───────────────────────────────────────────────────── */
 .err {

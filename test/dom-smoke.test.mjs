@@ -1249,6 +1249,34 @@ test('a toast stays readable while a sheet is open', async (t) => {
   assert.notEqual(toast.inert, true)
 })
 
+test('a toast rides above the composer and drops back to the stylesheet offset on the list', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+
+  // 列表页没有输入区：不留内联偏移，位置沿用样式表的默认值。
+  app.window.__dshwm.toast('已归档')
+  const toast = app.document.querySelector('.mtoast')
+  assert.equal(toast.style.bottom, '')
+
+  await openChat(app)
+  emitSnapshot(app, [])
+  await waitFor(() => app.document.querySelector('.composer'))
+  // jsdom 没有布局：给出视口高度与输入区上沿，toast 底边应落在上沿之上 8px，
+  // 而不是样式表里按默认高度写死的 96px。
+  const composer = app.document.querySelector('.composer')
+  composer.getBoundingClientRect = () => ({ top: 512.4, height: 100 })
+  Object.defineProperty(app.document.documentElement, 'clientHeight', { value: 844, configurable: true })
+  app.window.__dshwm.toast('上传中')
+  assert.equal(toast.style.bottom, '340px', '844 - 512 + 8: pinned to the composer top')
+
+  app.window.history.replaceState(null, '', '#/')
+  app.window.dispatchEvent(new app.window.Event('hashchange'))
+  await waitFor(() => app.document.querySelector('.composer') === null)
+  app.window.__dshwm.toast('已归档')
+  assert.equal(toast.style.bottom, '', 'back on the list the inline offset is cleared')
+})
+
 test('a snapshot keeps live events newer than its cursor without duplicating', async (t) => {
   const app = createApp()
   t.after(() => app.dom.window.close())

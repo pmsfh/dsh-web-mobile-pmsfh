@@ -2552,6 +2552,15 @@
       document.body.appendChild(t)
     }
     t.textContent = text
+    // 贴着输入区的上沿：附件行、队列 chip、多行输入都会把输入区撑高，固定偏移
+    // 会盖住它们（刚加的附件 chip 首当其冲）。列表页没有输入区，清掉内联值，
+    // 沿用样式表里的默认偏移。
+    var composerEl = document.querySelector('.composer')
+    if (composerEl) {
+      t.style.bottom = (document.documentElement.clientHeight - Math.round(composerEl.getBoundingClientRect().top) + 8) + 'px'
+    } else {
+      t.style.bottom = ''
+    }
     t.classList.add('show')
     clearTimeout(toastTimer)
     toastTimer = setTimeout(function () { t.classList.remove('show') }, 2500)
@@ -3696,6 +3705,11 @@
       state.view = 'list'
       chat = /** @type {any} */ (null)
       closeFollow()
+      // 会话页的 toast 还在显示时切回列表，清掉按输入区上沿算出的内联偏移，
+      // 不然这条提示会带着会话页的位置在半空停留到消失。
+      /** @type {any} */
+      var toastEl = document.querySelector('.mtoast')
+      if (toastEl) toastEl.style.bottom = ''
       loadList()
     }
   }

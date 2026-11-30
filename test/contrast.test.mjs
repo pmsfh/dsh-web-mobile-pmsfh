@@ -1,0 +1,75 @@
+// 对比度防线：令牌值满足 WCAG 2.x 的 4.5:1 这件事，改一个色值就会悄悄退化，
+// 浏览器不会报错。这里从 app.css 读出浅色与暗色两套令牌，对三组固定的
+// 文字与底色配对做公式复算；底色是半透明令牌时先叠在 surface 上再算。
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+
+const css = fs.readFileSync(new URL('../mobile/app.css', import.meta.url), 'utf8')
+
+function tokensOf(block) {
+  const out = {}
+  for (const [, name, value] of block.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)) out[name] = value.trim()
+  return out
+}
+const rootBlock = css.match(/:root\s*\{([^}]*)\}/)[1]
+const darkBlock = css.match(/prefers-color-scheme: dark\)\s*\{\s*:root\s*\{([^}]*)\}/)[1]
+
+function parseColor(value) {
+  let m = value.match(/^#([0-9a-f]{6})$/i)
+  if (m) return { rgb: [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)), alpha: 1 }
+  m = value.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+)\s*)?\)$/)
+  if (m) return { rgb: [Number(m[1]), Number(m[2]), Number(m[3])], alpha: m[4] === undefined ? 1 : Number(m[4]) }
+  throw new Error(`unsupported color: ${value}`)
+}
+
+const linear = (c) => {
+  c /= 255
+  return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+}
+const luminance = ([r, g, b]) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+const contrast = (a, b) => {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+  return (hi + 0.05) / (lo + 0.05)
+}
+// 半透明底色叠在不透明底色上
+const over = (top, bottom) => top.rgb.map((c, i) => Math.round(c * top.alpha + bottom.rgb[i] * (1 - top.alpha)))
+
+function pairsOf(block) {
+  const tk = tokensOf(block)
+  const c = (name) => parseColor(tk[name])
+  // 完成态工具卡带 0.85 透明度：✓ 与卡底都要先按 0.85 混到页面底上，
+  // 再用合成后的真实渲染像素算对比度，令牌直压 surface 会高估。
+  const faded = (name) => ({ rgb: c(name).rgb, alpha: 0.85 })
+  return [
+    ['--ok on --surface (tool card ✓)', c('--ok'), c('--surface').rgb],
+    ['--ok @0.85 over --bg vs --surface @0.85 over --bg (done card ✓, rendered)', { rgb: over(faded('--ok'), c('--bg')), alpha: 1 }, over(faded('--surface'), c('--bg'))],
+    ['--accent-text on --accent-weak over --surface (selected chips)', c('--accent-text'), over(c('--accent-weak'), c('--surface'))],
+    ['--text3 on --bg (placeholder on the input)', c('--text3'), c('--bg').rgb],
+  ]
+}
+
+for (const [mode, block] of [['light', rootBlock], ['dark', darkBlock]]) {
+  test(`${mode} tokens keep the checked text/background pairs at 4.5:1 or better`, () => {
+    const measured = pairsOf(block).map(([label, fg, bg]) => [label, contrast(fg.rgb, bg)])
+    const failing = measured.filter(([, ratio]) => ratio < 4.5)
+    assert.deepEqual(failing, [], `below 4.5:1: ${failing.map(([l, r]) => `${l} ${r.toFixed(2)}`).join('; ')}`)
+    assert.equal(measured.length, 4)
+  })
+}
+
+// 令牌配对守不住选择器：选中态胶囊与待应答胶囊的 color 若改回
+// var(--accent)，令牌值不动、上面的配对仍绿。这里把选择器钉在令牌上。
+test('selected chips and the pending badge stay bound to --accent-text', () => {
+  const colorOf = (selector) => {
+    const re = new RegExp(selector.replace(/[.]/g, '\\.') + '\\s*\\{([^}]*)\\}')
+    const m = css.match(re)
+    assert.ok(m, `missing rule: ${selector}`)
+    const decl = m[1].match(/(?:^|;)\s*color\s*:\s*([^;]+);/)
+    assert.ok(decl, `missing color declaration: ${selector}`)
+    return decl[1].trim()
+  }
+  for (const selector of ['.effort-chip.on', '.fs-opt.on', '.q-opt.on', '.hd .pending']) {
+    assert.equal(colorOf(selector), 'var(--accent-text)', `${selector} color`)
+  }
+})

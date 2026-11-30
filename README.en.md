@@ -14,7 +14,7 @@ official code.
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![topic](https://img.shields.io/badge/topic-dsh--plugin-amber)](https://github.com/topics/dsh-plugin)
 [![npm](https://img.shields.io/npm/v/dsh-web-mobile-pmsfh.svg)](https://www.npmjs.com/package/dsh-web-mobile-pmsfh)
-[![dsh](https://img.shields.io/badge/dsh-0.2.2-5B6EF5)](https://github.com/deepseek-ai/deepseek-harness)
+[![dsh](https://img.shields.io/badge/dsh-0.2.2%20~%200.2.3-5B6EF5)](https://github.com/deepseek-ai/deepseek-harness)
 
 ## Features
 
@@ -68,9 +68,9 @@ official code.
 
 ## Quick Start
 
-Requirements: DSH `0.2.2` line (see Compatibility), Node.js 24 or later, and
-pnpm for the `dsh plugin` command — enable it through corepack or install it
-globally:
+Requirements: DSH `0.2.2` through `0.2.3`, prereleases included (see
+Compatibility), Node.js 24 or later, and pnpm for the `dsh plugin` command —
+enable it through corepack or install it globally:
 
 ```bash
 corepack enable
@@ -127,11 +127,16 @@ the page is closed and reopened.
 | DSH | Status |
 | --- | --- |
 | `0.2.2` line (`0.2.2-rc.1` through `0.2.2`) | Supported; tested on `rc.1`, `rc.2`, `rc.3`, `rc.4`, `rc.5` |
-| `0.2.3` and later | Outside the declared range; endpoint signatures may change |
+| `0.2.3` line (alpha prereleases through the final release) | Inside the declared range; `0.2.3-alpha.3` tested, with the login gate now admitted by DSH's route authentication; earlier alphas and the final release are untested and get retested once released |
+| `0.2.4` and later | Outside the declared range; endpoint signatures may change |
+
+At install time the DSH version is checked against `engines.dsh` in
+`package.json` (`>=0.2.2-rc.1 <0.2.4-0`), prereleases included; each `0.2.3`
+release carries its own Node.js requirement in DSH's own manifest.
 
 ## Tech Stack
 
-Node.js 24 · DeepSeek Harness `0.2.2` · Cordis plugin · vanilla
+Node.js 24 · DeepSeek Harness `0.2.2` ~ `0.2.3` · Cordis plugin · vanilla
 JavaScript (no build) · markdown-it
 
 The mobile page is a single-page vanilla JS app; it does not load the official
@@ -142,7 +147,7 @@ clone and run.
 
 ```text
 dsh-web-mobile-pmsfh/
-├─ lib/index.js       host half: static routes and connection.admit checks
+├─ lib/index.js       host half: static routes behind the login gate
 ├─ client/client.js   desktop client: redirect narrow screens to the mobile page
 ├─ mobile/            mobile page
 │  ├─ index.html
@@ -161,7 +166,7 @@ profile's layer stack:
 
 | Part | Role |
 | --- | --- |
-| `lib/index.js` | Host half: static routes behind the DSH login gate |
+| `lib/index.js` | Host half: static routes behind the DSH login gate — on 0.2.3 DSH authenticates the route and hands the admitted Peer to the handler; on 0.2.2 the handler falls back to the `connection.admit` check |
 | `client/client.js` | Client half: bounces phones (coarse pointer, ≤ 768px) to the mobile page |
 | `mobile/` | The mobile page: a vanilla JS single-page app, no official frontend, no bundler |
 
@@ -183,10 +188,10 @@ Five resource routes, plus a bare-path 302 redirect:
 | `/dsh-web-mobile-pmsfh/vendor/markdown-it.min.js` | Markdown rendering |
 | `/dsh-web-mobile-pmsfh/vendor/markdown-it-cjk-friendly.min.js` | `**` handling for CJK |
 
-Page files are read from disk per request (`no-cache`, 304 when unchanged), so
-a plugin update plus a dsh-web restart takes effect immediately; vendor files
-are cached for 30 days (`immutable`) with content-hash ETags; to update one,
-change its filename or add a version parameter.
+Page files and vendor files are both read from disk per request (`no-cache`
+with a content-hash ETag, 304 when unchanged), so a plugin update plus a
+dsh-web restart takes effect immediately; updating a vendor file needs no
+filename change or version parameter.
 
 ## DSH API Dependencies
 
@@ -240,7 +245,10 @@ plugin adapts (see Compatibility).
 - The plugin page bounces back to the DSH login page: not signed in or the
   session expired — sign in on the main site first
 - The plugin page returns 503: DSH's login-check service is unavailable, the
-  plugin refuses to let the request through — restore DSH itself first
+  plugin refuses to let the request through — restore DSH itself first. A 503
+  `auth unavailable` on the plugin page and its static assets after upgrading
+  to the `0.2.3` line, while the main site works, means the plugin predates
+  the `0.2.3` adaptation — update the plugin first
 - A phone opening the main site does not land on the mobile page: "Open desktop
   version" was chosen in this browsing session (session-scoped, sessionStorage);
   closing and reopening the page restores the default, and a phone switched to
@@ -325,7 +333,7 @@ DSH_HOME=~/.dsh-test dsh --profile web --no-open --port 3099
   Chinese and English key sets side by side; update both when changing UI copy
 
 Implementation notes: static assets get content-hash ETags and return 304 on
-repeat visits; bundled dependencies are cached for 30 days.
+repeat visits; bundled dependencies use the same `no-cache` as page files.
 
 ## License
 

@@ -24,7 +24,7 @@ function createHarness(admitImpl = () => ({})) {
   return routes
 }
 
-async function call(handler, { method = 'GET', headers = {} } = {}) {
+async function call(handler, { method = 'GET', headers = {}, peer } = {}) {
   let status = 0
   const outHeaders = {}
   let body = Buffer.alloc(0)
@@ -38,7 +38,8 @@ async function call(handler, { method = 'GET', headers = {} } = {}) {
       body = value === undefined ? Buffer.alloc(0) : Buffer.from(value)
     },
   }
-  await handler(req, res)
+  // 宿主第三参：DSH 0.2.3+ 传已放行的 Peer，0.2.2 不传。
+  await handler(req, res, peer)
   return { status, headers: outHeaders, body: body.toString('utf8') }
 }
 
@@ -55,6 +56,42 @@ test('every plugin route rejects unauthenticated and untrusted requests', async 
     assert.equal(b.status, 403, `${path} should be 403`)
     assert.equal(b.headers['x-content-type-options'], 'nosniff')
   }
+})
+
+test('a host-admitted Peer skips the manual admission check on every route', async () => {
+  // DSH 0.2.3+：WebServer 已在 handler 前鉴权并传入 Peer，connection.admit 此时
+  // 不可用（未注入 connection.authentication 会抛错），必须跳过。
+  let admitCalls = 0
+  const routes = createHarness(() => { admitCalls++; throw new Error('cannot get property "connection.authentication" without inject') })
+  const peer = { signal: { aborted: false } }
+  for (const path of paths(routes)) {
+    const res = await call(routes.get(path), { peer })
+    assert.notEqual(res.status, 401, `${path} should pass`)
+    assert.notEqual(res.status, 503, `${path} should pass`)
+  }
+  assert.equal(admitCalls, 0)
+  const page = await call(routes.get('/dsh-web-mobile-pmsfh/'), { peer })
+  assert.equal(page.status, 200)
+  assert.match(page.body, /<html lang="/)
+  const bare = await call(routes.get('/dsh-web-mobile-pmsfh'), { peer })
+  assert.equal(bare.status, 302)
+  assert.equal(bare.headers.location, '/dsh-web-mobile-pmsfh/')
+  const post = await call(routes.get('/dsh-web-mobile-pmsfh/app.js'), { peer, method: 'POST' })
+  assert.equal(post.status, 405)
+  assert.equal(post.headers.allow, 'GET, HEAD')
+  assert.equal(admitCalls, 0)
+})
+
+test('without a Peer every route still goes through the manual admission check', async () => {
+  // DSH 0.2.2：handler 只收 (req, res)，登录门完全靠 connection.admit。
+  let admitCalls = 0
+  const routes = createHarness(() => { admitCalls++; return {} })
+  for (const path of paths(routes)) {
+    const res = await call(routes.get(path))
+    assert.notEqual(res.status, 401, `${path} should pass`)
+    assert.notEqual(res.status, 503, `${path} should pass`)
+  }
+  assert.equal(admitCalls, routes.size)
 })
 
 test('auth service failure is fail-closed on every route', async () => {

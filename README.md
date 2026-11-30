@@ -10,7 +10,7 @@ DeepSeek Harness 的移动端页面插件：移动设备打开主站自动进入
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![topic](https://img.shields.io/badge/topic-dsh--plugin-amber)](https://github.com/topics/dsh-plugin)
 [![npm](https://img.shields.io/npm/v/dsh-web-mobile-pmsfh.svg)](https://www.npmjs.com/package/dsh-web-mobile-pmsfh)
-[![dsh](https://img.shields.io/badge/dsh-0.2.2-5B6EF5)](https://github.com/deepseek-ai/deepseek-harness)
+[![dsh](https://img.shields.io/badge/dsh-0.2.2%20~%200.2.3-5B6EF5)](https://github.com/deepseek-ai/deepseek-harness)
 
 ## 功能概览
 
@@ -25,7 +25,7 @@ DeepSeek Harness 的移动端页面插件：移动设备打开主站自动进入
 
 ## 快速开始
 
-环境要求：DSH `0.2.2` 系列（见「兼容性」）、Node.js ≥ 24；`dsh plugin`
+环境要求：DSH `0.2.2` 至 `0.2.3` 全部版本，含预发布（见「兼容性」）、Node.js ≥ 24；`dsh plugin`
 需要 pnpm，经 corepack 启用或全局安装：
 
 ```bash
@@ -76,11 +76,14 @@ sudo systemctl restart dsh-web
 | DSH | 状态 |
 | --- | --- |
 | `0.2.2` 系列（`0.2.2-rc.1` 至 `0.2.2`） | 已适配，`rc.1` / `rc.2` / `rc.3` / `rc.4` / `rc.5` 实测 |
-| `0.2.3` 及以后 | 不在声明范围，端点签名可能变动 |
+| `0.2.3` 系列（alpha 预发布至正式版） | 声明范围内；`0.2.3-alpha.3` 实测通过，登录门改由 DSH 路由鉴权放行；早期 alpha 与正式版未实测，正式版发布后复测 |
+| `0.2.4` 及以后 | 不在声明范围，端点签名可能变动 |
+
+安装时按 `package.json` 的 `engines.dsh`（`>=0.2.2-rc.1 <0.2.4-0`）核对 DSH 版本，预发布同样纳入匹配；`0.2.3` 各版本对 Node.js 的要求以 DSH 自身声明为准。
 
 ## 技术栈
 
-Node.js 24 · DeepSeek Harness `0.2.2` · Cordis 插件 · 原生 JavaScript
+Node.js 24 · DeepSeek Harness `0.2.2` ~ `0.2.3` · Cordis 插件 · 原生 JavaScript
 （无构建）· markdown-it
 
 移动页是单页原生 JS 应用，不加载官方前端、不走打包器；运行时没有额外依赖，
@@ -90,7 +93,7 @@ Node.js 24 · DeepSeek Harness `0.2.2` · Cordis 插件 · 原生 JavaScript
 
 ```text
 dsh-web-mobile-pmsfh/
-├─ lib/index.js       host 侧：静态路由与 connection.admit 校验
+├─ lib/index.js       host 侧：静态路由与登录门校验
 ├─ client/client.js   桌面端：窄屏设备跳转到移动页
 ├─ mobile/            移动页
 │  ├─ index.html
@@ -108,7 +111,7 @@ dsh-web-mobile-pmsfh/
 
 | 组件 | 职责 |
 | --- | --- |
-| `lib/index.js` | host 侧：注册 `/dsh-web-mobile-pmsfh/` 下的静态路由，全部置于 DSH 登录门之后 |
+| `lib/index.js` | host 侧：注册 `/dsh-web-mobile-pmsfh/` 下的静态路由，全部置于 DSH 登录门之后——0.2.3 由 DSH 路由鉴权放行后再进 handler，0.2.2 回退到 `connection.admit` 校验 |
 | `client/client.js` | 桌面端注入：把触屏窄屏（coarse pointer 且视口 ≤ 768px）从官方界面跳转过来 |
 | `mobile/` | 独立移动页：原生 JS 单页应用，不加载官方前端、不走打包器 |
 
@@ -128,7 +131,7 @@ dsh-web-mobile-pmsfh/
 | `/dsh-web-mobile-pmsfh/vendor/markdown-it.min.js` | markdown 渲染 |
 | `/dsh-web-mobile-pmsfh/vendor/markdown-it-cjk-friendly.min.js` | CJK 标点下的 `**` 处理 |
 
-页面文件每次请求从磁盘读取（`no-cache`，内容不变时 304），插件更新并重启 dsh-web 后立即生效；vendor 文件固定缓存 30 天（`immutable`），ETag 用内容哈希；升级 vendor 时需改文件名或加版本参数，否则浏览器 30 天内不会取新文件。
+页面文件与 vendor 文件每次请求都从磁盘读取，统一 `no-cache` 加内容哈希 ETag（内容不变时 304），插件更新并重启 dsh-web 后立即生效，升级 vendor 也不需要改文件名或加版本参数。
 
 ## DSH 接口依赖
 
@@ -171,7 +174,8 @@ dsh-web-mobile-pmsfh/
 
 - 打不开插件页、被带回 DSH 登录页：未登录或会话过期，先在主站登录
 - 插件页返回 503：DSH 登录校验服务不可用，插件拒绝放行，先恢复 DSH
-  本体
+  本体；升级到 `0.2.3` 系列后插件页与静态资源返回 503 `auth unavailable` 而主站正常，
+  说明插件版本早于 `0.2.3` 适配，先更新插件
 - 手机打开主站没有进移动页：本次浏览点过「进入桌面版」（会话级偏好，
   sessionStorage），关闭页面重新打开即恢复默认；切到桌面版的手机右下角有「📱」浮标，点它回移动版
 - 会话列表能开但模型列表不可用：DSH 后端模型服务异常，看 DSH 自身日志
@@ -231,8 +235,8 @@ DSH_HOME=~/.dsh-test dsh --profile web --no-open --port 3099
   `interactive-widget=resizes-content` meta，保证输入框骑在键盘上方
 - 词典集中在 `mobile/app.js` 顶部的 `T` 对象，中英两套键值对照，改界面文案时两套都要动
 
-实现要点：静态资源按内容哈希发 ETag，重复访问返回 304；内置依赖缓存
-30 天。
+实现要点：静态资源按内容哈希发 ETag，重复访问返回 304；内置依赖与页面文件同为
+`no-cache`，升级立即生效。
 
 ## 许可证
 

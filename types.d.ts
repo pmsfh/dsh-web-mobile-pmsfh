@@ -374,7 +374,11 @@ export interface ServerResponse {
 export interface RouteSpec {
   kind: string
   path: string
-  handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>
+  /**
+   * DSH 0.2.3+ authenticates an `auth: 'required'` route before dispatch and
+   * passes the admitted Peer as the third argument; 0.2.2 calls (req, res) only.
+   */
+  handler: (req: IncomingMessage, res: ServerResponse, peer?: unknown) => void | Promise<void>
 }
 
 /** ctx.webServer — exact-route registration used by lib/index.js. */

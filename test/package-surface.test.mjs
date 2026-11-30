@@ -98,5 +98,7 @@ test('lockfile matches the package version and uses the official registry', () =
 
 test('engines declare the supported Node and DSH ranges', () => {
   assert.equal(pkg.engines.node, '>=24')
-  assert.equal(pkg.engines.dsh, '>=0.2.2-rc.1 <0.2.3-0')
+  assert.equal(pkg.engines.dsh, '>=0.2.2-rc.1 <0.2.4-0')
+  // 锁文件根条目镜像 package.json 的 engines，两处一起改，避免发布的锁文件与清单漂移。
+  assert.deepEqual(lock.packages[''].engines, pkg.engines)
 })

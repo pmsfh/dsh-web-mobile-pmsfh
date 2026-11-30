@@ -366,6 +366,8 @@ export interface IncomingMessage {
 }
 
 export interface ServerResponse {
+  /** True once writeHead ran; a handler must not try to answer again after that. */
+  readonly headersSent?: boolean
   writeHead(statusCode: number, headers?: Record<string, string>): void
   end(body?: string | Uint8Array): void
   [key: string]: unknown
@@ -374,6 +376,12 @@ export interface ServerResponse {
 export interface RouteSpec {
   kind: string
   path: string
+  /**
+   * `'required'` asks DSH 0.2.3+ to authenticate the route before dispatch;
+   * 0.2.2 has no such field and stores the spec untouched. Spelled out on
+   * every plugin route so the gate does not depend on the host's default.
+   */
+  auth?: 'required'
   /**
    * DSH 0.2.3+ authenticates an `auth: 'required'` route before dispatch and
    * passes the admitted Peer as the third argument; 0.2.2 calls (req, res) only.
@@ -386,16 +394,31 @@ export interface WebServerService {
   register(spec: RouteSpec): () => void
 }
 
-export interface Admission {
-  rejection?: number
+/** One row of the host's whitelisted asset table (lib/index.js ASSETS). */
+export interface AssetSpec {
+  /** File under mobile/. */
+  file: string
+  type: string
+  cache: string
+  /** Extra response headers; the HTML entry carries its CSP set here. */
+  headers?: Record<string, string>
 }
+
+/** connection.admit answer: `{ peer }` admits, `{ rejection }` denies. Anything else is treated as unverifiable. */
+export type Admission = { rejection: 401 | 403 | 503 } | { peer: unknown }
 
 /** ctx.connection — the host's own browser-session admission check. */
 export interface ConnectionService {
   admit(req: IncomingMessage): Admission | null | undefined
 }
 
+/** The slice of ctx.logger lib/index.js uses. */
+export interface HostLogger {
+  warn(message: string): void
+}
+
 export interface CordisContext {
+  logger?: HostLogger
   get(name: 'webServer'): WebServerService | undefined
   get(name: 'connection'): ConnectionService | undefined
   get(name: string): unknown

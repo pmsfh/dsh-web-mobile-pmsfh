@@ -17,7 +17,7 @@ function createHarness() {
       return fn()
     },
     get(name) {
-      if (name === 'connection') return { admit: () => ({}) }
+      if (name === 'connection') return { admit: () => ({ peer: {} }) }
       return undefined
     },
   }

@@ -131,7 +131,7 @@ dsh-web-mobile-pmsfh/
 | `/dsh-web-mobile-pmsfh/vendor/markdown-it.min.js` | markdown 渲染 |
 | `/dsh-web-mobile-pmsfh/vendor/markdown-it-cjk-friendly.min.js` | CJK 标点下的 `**` 处理 |
 
-页面文件与 vendor 文件每次请求都从磁盘读取，统一 `no-cache` 加内容哈希 ETag（内容不变时 304），插件更新并重启 dsh-web 后立即生效，升级 vendor 也不需要改文件名或加版本参数。
+页面文件与 vendor 文件每次请求都从磁盘读取，统一 `no-cache` 加内容哈希 ETag（内容不变时 304），插件更新并重启 dsh-web 后立即生效，升级 vendor 也不需要改文件名或加版本参数。登录校验或文件读取失败时（401/403/405/404/500/503）回纯文本并带 `no-store`，校验服务不可用与文件读不到这两类会写进 DSH 日志。
 
 ## DSH 接口依赖
 
@@ -173,9 +173,10 @@ dsh-web-mobile-pmsfh/
 ## 自检与排查
 
 - 打不开插件页、被带回 DSH 登录页：未登录或会话过期，先在主站登录
-- 插件页返回 503：DSH 登录校验服务不可用，插件拒绝放行，先恢复 DSH
-  本体；升级到 `0.2.3` 系列后插件页与静态资源返回 503 `auth unavailable` 而主站正常，
-  说明插件版本早于 `0.2.3` 适配，先更新插件
+- 插件页返回 503（正文 `authentication unavailable`，与 DSH 自带的 503 一致）：DSH
+  登录校验服务不可用，插件拒绝放行并写一行 DSH 日志，先恢复 DSH 本体；升级到
+  `0.2.3` 系列后插件页与静态资源返回 503 而主站正常，说明插件版本早于 `0.2.3` 适配，
+  先更新插件
 - 手机打开主站没有进移动页：本次浏览点过「进入桌面版」（会话级偏好，
   sessionStorage），关闭页面重新打开即恢复默认；切到桌面版的手机右下角有「📱」浮标，点它回移动版
 - 会话列表能开但模型列表不可用：DSH 后端模型服务异常，看 DSH 自身日志

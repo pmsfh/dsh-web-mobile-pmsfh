@@ -191,7 +191,10 @@ Five resource routes, plus a bare-path 302 redirect:
 Page files and vendor files are both read from disk per request (`no-cache`
 with a content-hash ETag, 304 when unchanged), so a plugin update plus a
 dsh-web restart takes effect immediately; updating a vendor file needs no
-filename change or version parameter.
+filename change or version parameter. When the login check or a file read
+fails (401/403/405/404/500/503), the answer is plain text with `no-store`;
+an unavailable check service and an unreadable file are also written to the
+DSH log.
 
 ## DSH API Dependencies
 
@@ -244,11 +247,12 @@ plugin adapts (see Compatibility).
 
 - The plugin page bounces back to the DSH login page: not signed in or the
   session expired — sign in on the main site first
-- The plugin page returns 503: DSH's login-check service is unavailable, the
-  plugin refuses to let the request through — restore DSH itself first. A 503
-  `auth unavailable` on the plugin page and its static assets after upgrading
-  to the `0.2.3` line, while the main site works, means the plugin predates
-  the `0.2.3` adaptation — update the plugin first
+- The plugin page returns 503 (body `authentication unavailable`, the same
+  text as DSH's own 503): DSH's login-check service is unavailable, the plugin
+  refuses to let the request through and writes one line to the DSH log —
+  restore DSH itself first. A 503 on the plugin page and its static assets
+  after upgrading to the `0.2.3` line, while the main site works, means the
+  plugin predates the `0.2.3` adaptation — update the plugin first
 - A phone opening the main site does not land on the mobile page: "Open desktop
   version" was chosen in this browsing session (session-scoped, sessionStorage);
   closing and reopening the page restores the default, and a phone switched to

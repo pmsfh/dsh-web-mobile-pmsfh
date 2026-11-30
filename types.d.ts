@@ -290,7 +290,10 @@ export interface AppState {
   view: 'list' | 'chat'
   wsReady: boolean
   font: { scale: number; family: string }
+  /** Attachments ready to send: sessionId -> [{ receiptId, name }]. */
   attachments: Record<string, { receiptId: string; name: string }[]>
+  /** In-flight attachment upload per session (placeholder chip): { name }, or null when idle. */
+  uploads: Record<string, { name: string } | null>
   /** Last session/modelCatalog answer; null until one arrives. */
   modelCatalog: ModelCatalog | null
 }

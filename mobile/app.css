@@ -112,16 +112,26 @@ html, body {
 }
 .hd button:active { background: var(--border); }
 .hd .back { font-size: 20px; padding: 0 6px; }
-/* 待应答计数：有提问/审批没答时出现，点开跳到对应会话 */
+/* 待应答计数：有提问/审批没答时出现，点开跳到对应会话。
+   视觉 36px 高，::before 把命中区上下各扩 4px 到 44px（审批入口，误触代价高）。 */
 .hd .pending {
+  position: relative;
   min-width: auto;
-  height: 28px;
-  padding: 0 9px;
-  border-radius: 14px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 18px;
   background: var(--accent-weak);
   color: var(--accent);
   font-size: 12px;
   font-weight: 600;
+}
+.hd .pending::before {
+  content: '';
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  left: 0;
+  right: 0;
 }
 .hd .pending[hidden] { display: none; }
 
@@ -599,19 +609,27 @@ details.reasoning[open] summary::before { content: '▾ '; }
   color: var(--accent);
   font-size: 12px;
 }
+/* 上传中的占位 chip：半透明表示附件尚未就绪。 */
+.c-chip-uploading { opacity: 0.7; }
 .c-chip-name {
   max-width: 180px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 10px 内边距 + 34px 最小宽度把命中区扩到约 34×34，负 margin 抵消、视觉尺寸不变。 */
 .c-chip-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
   border: 0;
   background: transparent;
   color: inherit;
   font-size: 14px;
   line-height: 1;
-  padding: 0 2px;
+  padding: 10px 0;
+  margin: -10px -12px -10px -10px;
   cursor: pointer;
 }
 .c-row {
@@ -713,18 +731,20 @@ details.reasoning[open] summary::before { content: '▾ '; }
   margin: 8px auto 6px;
 }
 /* C1: explicit, labelled close control (grabber is decorative; Esc is
-   keyboard-only) — top-right 44px hit area, survives content re-renders */
+   keyboard-only) — top-right 44px hit area, survives content re-renders.
+   不透明的圆底 + 细边框：内容滚到顶从钮下穿过时依旧可辨、可点。 */
 .sheet-close {
   position: absolute;
   top: 0;
   right: 6px;
   width: 44px;
   height: 44px;
-  border: none;
-  background: none;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--surface);
   color: var(--text2);
   font-size: 18px;
-  line-height: 44px;
+  line-height: 42px;
   padding: 0;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
@@ -768,6 +788,7 @@ details.reasoning[open] summary::before { content: '▾ '; }
 }
 .sheet-item:active { background: var(--accent-weak); }
 .sheet-item.active { border-color: var(--accent); color: var(--accent); }
+.sheet-item:disabled { color: var(--text3); opacity: 0.5; cursor: default; }
 .sheet-sec {
   font-size: 13px;
   font-weight: 500;
@@ -781,6 +802,9 @@ details.reasoning[open] summary::before { content: '▾ '; }
   margin-top: 6px;
 }
 .effort-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   border: 1px solid var(--border);
   background: transparent;
   color: var(--text2);
@@ -799,6 +823,13 @@ details.reasoning[open] summary::before { content: '▾ '; }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* 权限说明是安全决策文案，必须完整可读：换行显示，不省略；
+   工作区路径等其余 .ws-sub 保持单行省略。 */
+.cs-perm .ws-sub {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
 }
 .sheet-empty { padding: 22px; text-align: center; color: var(--text3); font-size: 14px; }
 .sheet-actions {
@@ -962,7 +993,7 @@ details.reasoning[open] summary::before { content: '▾ '; }
 .fs-chip {
   flex: 1;
   min-width: 0;
-  min-height: 40px;
+  min-height: 44px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1071,14 +1102,6 @@ details.reasoning[open] summary::before { content: '▾ '; }
   display: flex;
   align-items: baseline;
   gap: 8px;
-}
-.cs-required {
-  font-size: 11px;
-  font-weight: 400;
-  color: var(--text3);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 1px 6px;
 }
 .cs-note { font-size: 12px; color: var(--text3); margin: 4px 0; }
 .cs-create { margin-top: 16px; width: 100%; }
@@ -1203,6 +1226,21 @@ details.reasoning[open] summary::before { content: '▾ '; }
   background: rgba(220, 38, 38, 0.1);
   color: var(--danger);
   font-size: calc(13px * var(--font-scale));
+}
+/* 历史加载失败的就地重试入口。 */
+.err-retry {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--danger);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--danger);
+  font-size: 14px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 .loading { padding: 40px; text-align: center; color: var(--text3); }
 /* 动效偏好：面板上滑、toast 淡入、分组折叠箭头在减少动效时都直接到位。 */

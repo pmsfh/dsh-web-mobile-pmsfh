@@ -357,14 +357,156 @@ test('an upload waits its own 300 seconds, and its timeout is announced once', a
 
   const upload = () => app.calls.find((c) => c.path.endsWith('/api/fileUploads/upload'))
   await waitFor(() => upload())
+  // 上传一启动就在附件行占位（不再只有转瞬即逝的 toast），失败后占位移除。
+  const uploadingChip = () => app.document.querySelector('.c-chip-uploading')
+  await waitFor(() => uploadingChip() && uploadingChip().textContent.includes('a.txt'))
   assert.ok(upload().signal, 'the upload carries an abort signal')
   // 上传的上限是 300 秒，不是其余一元请求的 60 秒。
   assert.deepEqual(timerLog.slice(timersBefore).filter((ms) => ms >= 60000), [300000])
   await waitFor(() => upload().signal.aborted)
   await sleep(60)
-  // 超时提示 rpc() 已弹过，上传的 catch 不再叠一条「上传失败」。
-  assert.deepEqual(toasts, ['Uploading…', 'Request timed out, please retry'])
+  // 超时提示 rpc() 已弹过，上传的 catch 不再叠一条「上传失败」；占位 chip 已清。
+  assert.deepEqual(toasts, ['Request timed out, please retry'])
+  assert.equal(uploadingChip(), null, 'the placeholder chip is removed once the upload settles')
   assert.deepEqual(app.errors.filter((e) => !String(e).startsWith('[upload]')), [])
+})
+
+test('while an upload is in flight the attach sheet greys out its upload entry, and re-enables it once settled', async (t) => {
+  // 上传窗口留 1.5 秒：够在它挂起期间开面板验证置灰，之后超时中止走「结束后恢复」。
+  const app = createApp({ rpcHang: ['/api/fileUploads/upload'], longTimerMs: 1500 })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  emitSnapshot(app, [])
+  await waitFor(() => app.document.querySelector('.c-input'))
+  await waitFor(() => app.calls.some((c) => c.path.endsWith('/api/session/modelCatalog')))
+  await sleep(120)
+
+  const realCreate = app.document.createElement.bind(app.document)
+  const pickers = []
+  app.document.createElement = (tag, ...rest) => {
+    const n = realCreate(tag, ...rest)
+    if (tag === 'input') { pickers.push(n); n.click = () => {} }
+    return n
+  }
+  const item = (text) => [...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes(text))
+  const uploadCalls = () => app.calls.filter((c) => c.path.endsWith('/api/fileUploads/upload')).length
+
+  app.document.querySelector('.c-attach').click()
+  await waitFor(() => item('Add attachment'))
+  assert.equal(item('Add attachment').disabled, false)
+  item('Add attachment').click()
+  await waitFor(() => pickers.length === 1)
+  Object.defineProperty(pickers[0], 'files', { value: [new app.window.File(['hello'], 'slow.bin')] })
+  pickers[0].dispatchEvent(new app.window.Event('change'))
+  await waitFor(() => uploadCalls() === 1 && app.document.querySelector('.c-chip-uploading'))
+
+  // 占位按会话单键存放，一次只传一个：上传进行中再开面板，「上传」入口置灰改口，
+  // 点了不再弹第二个系统选择器；「下载」照常可用。
+  app.document.querySelector('.c-attach').click()
+  await waitFor(() => item('Uploading…'))
+  const greyed = item('Uploading…')
+  assert.equal(greyed.disabled, true)
+  assert.equal(item('Add attachment'), undefined)
+  assert.equal(item('Download workspace file').disabled, false)
+  greyed.click()
+  await sleep(60)
+  assert.equal(pickers.length, 1, 'a disabled entry never opens a second picker')
+  assert.equal(uploadCalls(), 1, 'so no second upload can take over the placeholder')
+  assert.ok(app.document.querySelector('.c-chip-uploading'), 'the in-flight placeholder is untouched')
+  app.document.querySelector('.sheet-close').click()
+
+  // 上传结束（这里是超时中止）占位清掉，入口恢复。
+  await waitFor(() => !app.document.querySelector('.c-chip-uploading'), 5000)
+  app.document.createElement = realCreate
+  app.document.querySelector('.c-attach').click()
+  await waitFor(() => item('Add attachment'))
+  assert.equal(item('Add attachment').disabled, false)
+  assert.equal(item('Uploading…'), undefined)
+  assert.deepEqual(app.errors.filter((e) => !String(e).startsWith('[upload]')), [])
+})
+
+test('a successful upload swaps the placeholder chip for a real attachment', async (t) => {
+  const app = createApp({ rpc: { '/api/fileUploads/upload': () => ({ receiptId: 'r1' }) } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  emitSnapshot(app, [])
+  await waitFor(() => app.document.querySelector('.c-input'))
+  await sleep(120)
+
+  const realCreate = app.document.createElement.bind(app.document)
+  let picker = null
+  app.document.createElement = (tag, ...rest) => {
+    const n = realCreate(tag, ...rest)
+    if (tag === 'input') { picker = n; n.click = () => {} }
+    return n
+  }
+  app.document.querySelector('.c-attach').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('Add attachment')).click()
+  await waitFor(() => picker)
+  app.document.createElement = realCreate
+  Object.defineProperty(picker, 'files', { value: [new app.window.File(['hello'], 'b.txt')] })
+  picker.dispatchEvent(new app.window.Event('change'))
+
+  const uploadingChip = () => app.document.querySelector('.c-chip-uploading')
+  await waitFor(() => uploadingChip() && uploadingChip().textContent.includes('b.txt'))
+  const chips = () => [...app.document.querySelectorAll('.attach-row .c-chip, [class*="attach"] .c-chip, .c-chip')]
+  await waitFor(() => !uploadingChip() && chips().some((c) => c.textContent.includes('b.txt') && c.querySelector('.c-chip-x')))
+  // 正式附件带移除按钮，占位不带（receiptId 未到手时无从移除）。
+  assert.ok(chips().find((c) => c.textContent.includes('b.txt') && c.querySelector('.c-chip-x')), 'settled chip is removable')
+  assert.deepEqual(app.errors, [])
+})
+
+test('a failed follow stream offers an in-place retry that reopens the chat', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+
+  // 流错误帧：mux 直接回 { type:'error', streamId, error }。
+  app.ws.onmessage({ data: JSON.stringify({ type: 'error', streamId: 'sf-s1', error: { message: 'boom' } }) })
+  const retry = () => app.document.querySelector('.err .err-retry')
+  await waitFor(() => retry() && retry().textContent === 'Retry')
+  assert.ok(app.document.querySelector('.err').textContent.includes('Failed to load history'))
+
+  const followSent = () => app.ws.sent.filter((f) => f.endpoint === 'session/follow').length
+  const before = followSent()
+  retry().click()
+  // 重试重开会话骨架（loading 态）并重开 follow 流。
+  await waitFor(() => followSent() > before)
+  assert.ok(app.document.querySelector('.loading'), 'retry shows the loading state again')
+  emitSnapshot(app, [])
+  await waitFor(() => app.document.querySelector('.c-input'))
+  assert.equal(app.document.querySelector('.err'), null, 'the error block is gone after a successful retry')
+  assert.deepEqual(app.errors.filter((e) => !String(e).includes('[follow]')), [])
+})
+
+test('a failed "load older" toasts, restores the button and stays retryable', async (t) => {
+  let pageCalls = 0
+  const app = createApp({ rpc: { '/api/session/page': () => { pageCalls++; return { __error: 'boom' } } } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  // hasMore:true + cursor 才会渲染「加载更早」按钮（emitSnapshot 写死 hasMore:false，这里手动发）。
+  app.ws.emit('sf-s1', {
+    type: 'snapshot', header: { running: false }, cursor: 10, hasMore: true,
+    projections: { values: {} },
+    records: [{ event: { type: 'message', seq: 8, data: { role: 'user', content: 'hi' } } }],
+  })
+  await waitFor(() => app.document.querySelector('.older'))
+
+  const toasts = watchToasts(app)
+  const older = () => app.document.querySelector('.older')
+  older().click()
+  await waitFor(() => toasts.includes('Failed to load history'))
+  // 按钮立刻恢复文案与可点状态：不卡「加载中…」，再点一次发出第二次分页请求。
+  await waitFor(() => older().textContent === 'Load older messages')
+  older().click()
+  await waitFor(() => pageCalls === 2)
+  assert.deepEqual(toasts, ['Failed to load history'], 'each failure announces once')
+  assert.deepEqual(app.errors.filter((e) => !String(e).includes('[older]')), [])
 })
 
 test('a timed-out send is announced once and the text goes back in the composer', async (t) => {

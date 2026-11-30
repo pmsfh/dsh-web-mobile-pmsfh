@@ -61,17 +61,14 @@
     wsSection: '工作区',
     ungrouped: '未分组',
     permTitle: '权限',
-    permRequired: '默认',
     permReadOnlyDesc: '只读，无法修改文件',
     permWorkspaceWriteDesc: '可写入工作区与允许的临时目录；越界操作需审批',
     permFullAccessDesc: '完全文件访问，无需审批确认',
     create: '创建会话',
     createWhy: '先选工作区与权限档位',
     createWhyWs: '先选工作区',
-    createWhyPerm: '先选权限档位',
     createWhyNewWs: '先新建工作区',
     close: '关闭',
-    choosePermFirst: '请先选择权限',
     permFail: '权限设置失败，将使用默认权限',
     createFail: '创建失败',
     faTitle: '确认启用完全权限？',
@@ -124,7 +121,6 @@
     settings: '设置',
     downloadFail: '下载失败',
     noFiles: '工作区没有可下载的文件',
-    noCwd: '该会话没有工作区',
     modelLoading: '模型加载中…',
     modelFail: '模型列表不可用',
     modelEmpty: '暂无可用模型',
@@ -161,7 +157,6 @@
     dirUse: '使用此目录',
     dirNewFolder: '新建文件夹',
     dirCreate: '创建',
-    dirBack: '返回',
     dirFail: '目录加载失败',
     dirEmpty: '（空目录）',
     dirTruncated: '条目过多，仅显示部分',
@@ -207,17 +202,14 @@
     wsSection: 'Workspace',
     ungrouped: 'Ungrouped',
     permTitle: 'Permission',
-    permRequired: 'default',
     permReadOnlyDesc: 'Read-only, cannot modify files',
     permWorkspaceWriteDesc: 'Write inside the workspace and permitted temporary directories; wider retries require approval',
     permFullAccessDesc: 'Full file access without approval prompts',
     create: 'Create session',
     createWhy: 'Pick a workspace and a permission level first',
     createWhyWs: 'Pick a workspace first',
-    createWhyPerm: 'Pick a permission level first',
     createWhyNewWs: 'Create a workspace first',
     close: 'Close',
-    choosePermFirst: 'Choose a permission first',
     permFail: 'Permission setup failed; session uses the default',
     createFail: 'Failed to create',
     faTitle: 'Enable Full access?',
@@ -270,7 +262,6 @@
     settings: 'Settings',
     downloadFail: 'Download failed',
     noFiles: 'No downloadable files in the workspace',
-    noCwd: 'This session has no workspace',
     modelLoading: 'Loading models…',
     modelFail: 'Model list unavailable',
     modelEmpty: 'No models available',
@@ -307,7 +298,6 @@
     dirUse: 'Use this folder',
     dirNewFolder: 'New folder',
     dirCreate: 'Create',
-    dirBack: 'Back',
     dirFail: 'Failed to load folder',
     dirEmpty: '(empty folder)',
     dirTruncated: 'Too many entries — only part shown',
@@ -807,6 +797,7 @@
     font: { scale: 1, family: 'sans' }, // 正文倍率档位 + 字体族（本机偏好，见 FONT_KEY）
     modelCatalog: null,
     attachments: Object.create(null),
+    uploads: Object.create(null), // sessionId -> { name }：上传中的占位 chip（成功/失败即清）
   }
 
   // 多个运行中圆点共用同一个呼吸相位：每次渲染后把 animation-delay
@@ -983,7 +974,7 @@
     if (opts.back) {
       var back = el('button', 'back', '‹')
       back.setAttribute('aria-label', T.back)
-      back.addEventListener('click', function () { location.hash = '#/' })
+      back.addEventListener('click', function () { backToList() })
       hd.appendChild(back)
     }
     hd.appendChild(el('h1', null, title))
@@ -1630,8 +1621,11 @@
   // One sheet settles both session attributes up front, mirroring the
   // official desktop surface (workspace picker beside the permission
   // selector). Differences from desktop, by user design decision:
-  //   - permission has NO default: one of the three presets must be
-  //     picked explicitly or the Create button stays disabled;
+  //   - permission defaults to workspace-write so confirming a fresh
+  //     session is one tap on Create; the other presets stay one tap
+  //     away. (The old "must pick explicitly" note here and the former
+  //     'default' badge contradicted both the code and the README —
+  //     the default is the intended behavior, so they are gone.)
   //   - agentPreset (mode) is never offered — sessions always start in
   //     the system-standard preset (isDefault), passed explicitly.
   var PERMS = [
@@ -1749,7 +1743,6 @@
 
         var permHead = el('div', 'cs-section')
         permHead.appendChild(el('span', null, T.permTitle))
-        permHead.appendChild(el('span', 'cs-required', T.permRequired))
         sheet.appendChild(permHead)
         for (var j = 0; j < PERMS.length; j++) {
           (function (p) {
@@ -1832,10 +1825,9 @@
           // Review: state WHAT is missing — entering from an empty-group CTA
           // has the workspace preselected, so a blanket "pick both" lie; with
           // zero workspaces there is nothing to pick, point at creating one.
+          // (perm always has its default, so it is never the missing part.)
           if (!chosen.ws) {
             createHint.textContent = state.workspaces.length ? T.createWhyWs : T.createWhyNewWs
-          } else {
-            createHint.textContent = T.createWhyPerm
           }
           createHint.style.display = createBtn.disabled ? '' : 'none'
         }
@@ -2487,7 +2479,13 @@
     var app = chat.app
     app.textContent = ''
     app.appendChild(renderHead(state.titles[chat.id] || T.untitled, { back: true, menu: true }))
-    app.appendChild(el('div', 'err', T.historyFail))
+    var errBox = el('div', 'err', T.historyFail)
+    // 弱网一次失败不该逼用户退回列表再进：就地重试，重建骨架并重开
+    // follow 流（输入草稿在 state.drafts，不受重建影响）。
+    var retry = el('button', 'err-retry', T.retry)
+    retry.addEventListener('click', function () { if (chat) openChat(chat.id) })
+    errBox.appendChild(retry)
+    app.appendChild(errBox)
   }
 
   function loadOlder() {
@@ -2516,7 +2514,13 @@
         chat.hasMore = false
         if (chat.olderBtn) chat.olderBtn.remove()
       }
-    }).catch(function (e) { console.error('[older]', e) })
+    }).catch(function (e) {
+      console.error('[older]', e)
+      // 失败要可见：超时 rpc() 已提示过一次，其余错误就地 toast；
+      // 按钮文案随即恢复，可立刻再试（loadingOlder 在下方统一复位）。
+      if (chat === me && !isRpcTimeout(e)) toast(T.historyFail)
+      if (me.olderBtn) me.olderBtn.textContent = T.loadOlder
+    })
       .then(function () { if (chat === me) me.loadingOlder = false })
   }
 
@@ -2891,9 +2895,10 @@
   function paintAttachChips(/** @type {any} */ sessionId) {
     if (!chat || chat.id !== sessionId || !chat.attachRow) return
     var list = attachList(sessionId)
+    var up = state.uploads[sessionId]
     var row = chat.attachRow
     row.textContent = ''
-    row.hidden = list.length === 0
+    row.hidden = list.length === 0 && !up
     for (var i = 0; i < list.length; i++) {
       (function (item, idx) {
         var chip = el('span', 'c-chip')
@@ -2909,11 +2914,22 @@
         row.appendChild(chip)
       })(list[i], i)
     }
+    // 上传中的占位 chip：没有 receiptId，不可移除；成功后由
+    // pickAndUpload 替换为正式附件，失败时移除并提示。
+    if (up) {
+      var chip = el('span', 'c-chip c-chip-uploading')
+      chip.appendChild(el('span', 'c-chip-name', T.uploading + ' ' + asString(up.name || 'attachment')))
+      row.appendChild(chip)
+    }
   }
 
   function openAttachSheet(/** @type {any} */ sessionId) {
     openSheet(function (/** @type {any} */ sheet) {
-      var up = el('button', 'sheet-item', '⇪ ' + T.upload)
+      // 占位 chip 按 sessionId 单键存放，一次只传一个：上传期间把「上传」
+      // 入口置灰，否则后传的会盖住先传的占位，快文件完成再把慢文件的反馈清掉。
+      var busy = !!state.uploads[sessionId]
+      var up = el('button', 'sheet-item', '⇪ ' + (busy ? T.uploading : T.upload))
+      up.disabled = busy
       up.addEventListener('click', function () { closeSheet(); pickAndUpload(sessionId) })
       var down = el('button', 'sheet-item', '⇩ ' + T.download)
       down.addEventListener('click', function () { closeSheet(); openDownloadSheet(sessionId) })
@@ -2946,6 +2962,14 @@
     fr.readAsArrayBuffer(file)
   }
 
+  /** 上传结束（无论成败）清掉占位 chip 并重绘附件行。 */
+  function clearUpload(/** @type {any} */ sessionId) {
+    if (state.uploads[sessionId]) {
+      state.uploads[sessionId] = null
+      paintAttachChips(sessionId)
+    }
+  }
+
   function pickAndUpload(/** @type {any} */ sessionId) {
     var inp = document.createElement('input')
     inp.type = 'file'
@@ -2954,20 +2978,28 @@
       var f = inp.files && inp.files[0]
       if (!f) return
       if (f.size > MAX_ATTACH_BYTES) { toast(T.fileTooBig); return }
-      toast(T.uploading)
+      // 上传最长可等 300 秒，转瞬即逝的 toast 撑不住这么长的窗口：
+      // 在附件行放一个上传中的占位 chip，成功替换为正式附件、失败移除。
+      state.uploads[sessionId] = { name: f.name }
+      paintAttachChips(sessionId)
       fileToBase64(f, function (b64) {
         rpc('fileUploads/upload', { agentId: sessionId, request: { data: b64, name: f.name } }, UPLOAD_TIMEOUT_MS)
           .then(function (/** @type {FileUploadResult} */ v) {
             b64 = '' // 请求体已交出，尽早释放这份全文
-            if (!v || !v.receiptId) { toast(T.uploadFail); return }
+            if (!v || !v.receiptId) { clearUpload(sessionId); toast(T.uploadFail); return }
+            clearUpload(sessionId)
             attachList(sessionId).push({ receiptId: v.receiptId, name: f.name })
             paintAttachChips(sessionId)
             paintComposer()
             toast(T.uploaded + f.name)
           })
           // 超时提示 rpc() 已弹过，只对其它失败弹「上传失败」。
-          .catch(function (e) { b64 = ''; console.error('[upload]', e); if (!isRpcTimeout(e)) toast(T.uploadFail) })
-      }, function () { toast(T.uploadFail) })
+          .catch(function (e) {
+            b64 = ''; console.error('[upload]', e)
+            clearUpload(sessionId)
+            if (!isRpcTimeout(e)) toast(T.uploadFail)
+          })
+      }, function () { clearUpload(sessionId); toast(T.uploadFail) })
     })
     inp.click()
   }
@@ -3635,6 +3667,23 @@
   onMux('api-session/status', scheduleRefresh)
 
   // ── routing ─────────────────────────────────────────────────
+  // 页内返回走真实的历史后退：旧写法 location.hash='#/' 是往历史里
+  // 「前进」一条，系统返回键会把用户重新带回会话页，列表 ⇄ 会话来回
+  // 循环。无历史可退（深链直达）时后退不产生 hashchange，超时后落回
+  // 原地替换到列表的同页内导航兜底。
+  function backToList() {
+    var from = location.hash
+    var moved = false
+    var onHash = function () { moved = true }
+    window.addEventListener('hashchange', onHash)
+    history.back()
+    setTimeout(function () {
+      window.removeEventListener('hashchange', onHash)
+      if (moved || location.hash !== from) return
+      history.replaceState(null, '', '#/')
+      route()
+    }, 250)
+  }
   function route() {
     closeAnswer()
     var h = location.hash || '#/'

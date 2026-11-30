@@ -1,11 +1,18 @@
 /**
- * DSH wire protocol types (v0.1.2-rc.1, Typert Gateway) — shared between
- * mobile/app.js (unary RPC + remote.mux logical streams), client/client.js
- * (bundle registration protocol) and lib/index.js (cordis host surface).
- * Pure declarations: nothing here emits code.
+ * DSH wire protocol types (Typert Gateway) — shared between mobile/app.js
+ * (unary RPC + remote.mux logical streams), client/client.js (bundle
+ * registration protocol) and lib/index.js (cordis host surface). Pure
+ * declarations: nothing here emits code.
  *
  * Source of truth = the wire shapes consumed in mobile/app.js; loosened with
  * optional fields where the page only reads a subset (e.g. SessionSummary).
+ * The shapes were first read off DSH v0.1.2-rc.1; that label is provenance,
+ * not a version requirement — the supported DSH range is `engines.dsh` in
+ * package.json.
+ *
+ * Page-side state (AppState, ChatState, StepState, ToolCardState) is declared
+ * with concrete DOM and wire types so tsc checks what mobile/app.js reads and
+ * writes on it; the Window debug hooks stay loosely typed on purpose.
  */
 
 // ── unary RPC envelope ─────────────────────────────────────────
@@ -228,18 +235,19 @@ export interface WorkspaceFilesListResult {
   [key: string]: unknown
 }
 
-export type EndpointMapper = (p: any) => any
+/** Translates one rpc() payload into the endpoint's named args. */
+export type EndpointMapper = (payload: Record<string, unknown>) => Record<string, unknown>
 
 export type EndpointEntry = [string, EndpointMapper]
 
 export interface ChatState {
   id: string
   /** Chat view mounted for this session (list or chat). */
-  app: any
+  app: HTMLElement
   /** Session summary captured when the chat opened. */
-  s: any
-  /** Scrolling message column. */
-  box: any
+  s: SessionSummary | null
+  /** Scrolling message column; created by the follow snapshot, before any message lands in it. */
+  box: HTMLElement
   events: JournalRecord[]
   /** Snapshot cursor: events past it are the live tail. */
   cursor: number
@@ -253,22 +261,25 @@ export interface ChatState {
   lastAnchor: number | null
   stick: boolean
   ignoreScrollUntil: number
-  jump: any
-  olderBtn: any
+  jump: HTMLElement
+  olderBtn: HTMLElement
   loadingOlder?: boolean
   maxSeq: number
-  input: any
-  sendBtn: any
-  attachRow: any
-  queueChip: any
+  /** Composer controls; created together with the composer, read only after that. */
+  input: HTMLTextAreaElement
+  sendBtn: HTMLButtonElement
+  attachRow: HTMLElement
+  queueChip: HTMLElement
   queueCount: number
-  modelBtn: any
+  modelBtn: HTMLButtonElement
 }
 
 /** Page-level state shared by the list and chat views. */
 export interface AppState {
-  sessions: any[]
-  byId: Record<string, any>
+  /** Session list as the last session/list answer returned it. */
+  sessions: SessionSummary[]
+  /** Same rows keyed by sessionId. */
+  byId: Record<string, SessionSummary>
   titles: Record<string, string>
   cwds: Record<string, string>
   archived: Record<string, boolean>
@@ -280,32 +291,76 @@ export interface AppState {
   wsReady: boolean
   font: { scale: number; family: string }
   attachments: Record<string, { receiptId: string; name: string }[]>
-  modelCatalog: any
+  /** Last session/modelCatalog answer; null until one arrives. */
+  modelCatalog: ModelCatalog | null
+}
+
+/** session/modelCatalog — models grouped by provider. */
+export interface ModelCatalog {
+  groups: ModelGroup[]
+  [key: string]: unknown
+}
+
+export interface ModelGroup {
+  id?: string
+  models?: ModelEntry[]
+  [key: string]: unknown
+}
+
+export interface ModelEntry {
+  id?: string
+  name?: string
+  model?: string
+  reasoning?: ModelReasoning
+  [key: string]: unknown
+}
+
+/** Reasoning efforts a model route accepts; `defaultEffort` is absent when the adapter has none. */
+export interface ModelReasoning {
+  defaultEffort?: string
+  efforts: { id: string; name?: string }[]
+  [key: string]: unknown
+}
+
+/** A selected model route (session/selectModel answer, mirrored in projections). */
+export interface ModelSelection {
+  provider?: string
+  model?: string
+  reasoningEffort?: string
+  [key: string]: unknown
 }
 
 /** Server projections: known keys typed, unknown ones carried as-is. */
 export interface Projections {
   values?: Record<string, unknown>
-  modelSelection?: any
-  [key: string]: any
+  modelSelection?: ModelSelectionState
+  [key: string]: unknown
+}
+
+/** projections.modelSelection — the route in use and the one used before it. */
+export interface ModelSelectionState {
+  next?: ModelSelection | null
+  lastUsed?: ModelSelection | null
+  [key: string]: unknown
 }
 
 export interface StepState {
-  node: any
-  body: any
+  node: HTMLElement
+  body: HTMLElement
   texts: Record<string, string>
   reasoning: Record<string, string>
-  reasonEl: any
-  reasonDet?: any
+  /** Reasoning fold; created with `reasonDet` the first time a step shows reasoning. */
+  reasonEl: HTMLElement | null
+  reasonDet?: HTMLElement
   raf: number
 }
 
 export interface ToolCardState {
-  node: any
-  name: any
-  sum: any
-  st: any
-  body: any
+  node: HTMLElement
+  name: HTMLElement
+  sum: HTMLElement
+  st: HTMLElement
+  body: HTMLElement
   args: string
   tool: string
 }

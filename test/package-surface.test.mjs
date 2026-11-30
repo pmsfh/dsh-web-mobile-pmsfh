@@ -96,6 +96,13 @@ test('lockfile matches the package version and uses the official registry', () =
   assert.equal(raw.includes('mirrors.tencentyun.com'), false)
 })
 
+test('repo tooling stays in step with package.json and stays out of the package', () => {
+  assert.ok(Array.isArray(pkg.keywords) && pkg.keywords.length > 0, 'keywords help npm search')
+  // .nvmrc 给贡献者同一个 Node 大版本；npm pack 不带它（上面的清单对账已钉死）。
+  assert.equal(fs.readFileSync(path.join(root, '.nvmrc'), 'utf8').trim(), '24')
+  assert.ok(pkg.engines.node.startsWith('>=24'), '.nvmrc tracks the engines major')
+})
+
 test('engines declare the supported Node and DSH ranges', () => {
   assert.equal(pkg.engines.node, '>=24')
   assert.equal(pkg.engines.dsh, '>=0.2.2-rc.1 <0.2.4-0')

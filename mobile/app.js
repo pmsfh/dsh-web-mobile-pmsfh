@@ -1379,7 +1379,7 @@
     var rows = state.sessions.filter(function (s) {
       return !s.blank && !state.archived[s.sessionId] && s.origin !== 'subagent' && !s.parentSessionId
     })
-    rows.sort(function (a, b) { return b.updatedAt - a.updatedAt })
+    rows.sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0) })
 
     if (rows.length === 0 && state.workspaces.length === 0) {
       var em = el('div', 'empty')
@@ -2155,16 +2155,21 @@
     else st.body.textContent = text
     st.body.classList.remove('raw')
     if (reason) {
-      if (!st.reasonEl) {
+      // 思考折叠首次用到时才建（生成中可能已用「思考中」标题建过）；定稿后由这里接管。
+      var rEl = st.reasonEl
+      if (!rEl) {
         var det = el('details', 'reasoning')
         det.appendChild(el('summary', null, T.thinking))
-        st.reasonEl = el('div', 'reasoning-body')
-        det.appendChild(st.reasonEl)
+        rEl = /** @type {HTMLElement} */ (el('div', 'reasoning-body'))
+        det.appendChild(rEl)
         st.node.insertBefore(det, st.body)
         st.reasonDet = det
+        st.reasonEl = rEl
+      } else if (st.reasonDet) {
+        var sum = st.reasonDet.querySelector('summary')
+        if (sum) sum.textContent = T.thinking
       }
-      st.reasonEl.textContent = reason
-      st.reasonDet.querySelector('summary').textContent = T.thinking
+      rEl.textContent = reason
     }
     st.node.classList.remove('live')
     syncStepChrome(st, text, !!reason)
@@ -2401,7 +2406,8 @@
     app.appendChild(renderHead(title, { back: true, menu: true }))
     app.appendChild(el('div', 'loading', T.loading))
 
-    chat = {
+    // 元素字段在快照或输入区建好之前为空，建好之后才会被读；类型按读的那一侧写。
+    chat = /** @type {ChatState} */ (/** @type {any} */ ({
       id: id, box: null, events: [], hasMore: false, baseSeq: null, cursor: 0,
       maxSeq: 0, steps: Object.create(null), cards: Object.create(null), olderBtn: null,
       lastAnchor: null,
@@ -2409,7 +2415,7 @@
       stick: true, ignoreScrollUntil: 0, jump: null,
       app: app, s: s,
       input: null, sendBtn: null, attachRow: null, queueChip: null, queueCount: 0, modelBtn: null,
-    }
+    }))
     // rc.1: 历史+实时同源——session/follow 流首帧快照即尾部窗口，之后逐事件推送
     openFollow(id)
   }
@@ -3154,6 +3160,7 @@
         // (official ModelSelect: effort belongs to the exact model). A
         // "Default" choice appears only when the adapter has no default.
         if (cur && curReasoning) {
+          var curRoute = cur
           sheet.appendChild(el('div', 'sheet-sec', asString(T.effort)))
           var effRow = el('div', 'effort-row')
           var effOpts = []
@@ -3175,7 +3182,7 @@
                 if (on) { closeSheet(); return } // already effective
                 closeSheet()
                 /** @type {any} */
-                var payload = { sessionId: sessionId, provider: cur.provider, model: cur.model }
+                var payload = { sessionId: sessionId, provider: curRoute.provider, model: curRoute.model }
                 if (opt.effort !== undefined) payload.reasoningEffort = opt.effort
                 rpc('session.selectModel', payload).then(function (r) {
                   if (r && r.selected && chat && chat.id === sessionId) {

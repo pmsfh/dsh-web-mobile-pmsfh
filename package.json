@@ -12,6 +12,13 @@
     "url": "git+https://github.com/renlang119/dsh-web-mobile-pmsfh.git"
   },
   "description": "A standalone mobile page for DeepSeek Harness with conversations, attachments, approvals and workspace file browsing. Desktop UI untouched.",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "mobile",
+    "cordis"
+  ],
   "files": [
     "lib/",
     "client/",
@@ -46,7 +53,7 @@
     "test": "node --test",
     "test:cov": "npm run test:cov:core && npm run test:cov:app",
     "test:cov:core": "node --experimental-test-coverage --test-coverage-include=\"lib/**/*.js\" --test-coverage-include=\"client/**/*.js\" --test-coverage-lines=96 --test-coverage-branches=86 --test-coverage-functions=92 --test",
-    "test:cov:app": "node --experimental-test-coverage --test-coverage-include=\"mobile/app.js\" --test-coverage-lines=58 --test-coverage-branches=47 --test-coverage-functions=56 --test test/dom-smoke.test.mjs",
+    "test:cov:app": "node --experimental-test-coverage --test-coverage-include=\"mobile/app.js\" --test-coverage-lines=68 --test-coverage-branches=60 --test-coverage-functions=66 --test test/dom-smoke.test.mjs",
     "e2e:smoke": "node tools/e2e/release-smoke.mjs"
   },
   "devDependencies": {

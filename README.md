@@ -93,12 +93,17 @@ Node.js 24 · DeepSeek Harness `0.2.2` ~ `0.2.3` · Cordis 插件 · 原生 Java
 
 ```text
 dsh-web-mobile-pmsfh/
-├─ lib/index.js       host 侧：静态路由与登录门校验
+├─ lib/
+│  ├─ index.js        host 侧：静态路由与登录门校验
+│  └─ html-locale.js  首帧 HTML 的中英标题与 lang
 ├─ client/client.js   桌面端：窄屏设备跳转到移动页
 ├─ mobile/            移动页
 │  ├─ index.html
 │  ├─ app.js / app.css
 │  └─ vendor/         markdown-it 与 CJK 标点兼容补丁
+├─ test/              自动化测试（node:test）
+├─ tools/e2e/         发布前真实冒烟脚本，不进 CI
+├─ .github/           CI 检查
 ├─ cordis.patch.yml   插件挂载配置
 ├─ types.d.ts         协议与数据形状定义
 └─ tsconfig.json      仅类型检查，不产出构建物
@@ -112,6 +117,7 @@ dsh-web-mobile-pmsfh/
 | 组件 | 职责 |
 | --- | --- |
 | `lib/index.js` | host 侧：注册 `/dsh-web-mobile-pmsfh/` 下的静态路由，全部置于 DSH 登录门之后——0.2.3 由 DSH 路由鉴权放行后再进 handler，0.2.2 回退到 `connection.admit` 校验 |
+| `lib/html-locale.js` | host 侧：按 `Accept-Language` 选定首帧 HTML 的 `lang` 与标题，与页面自身的语言判定一致 |
 | `client/client.js` | 桌面端注入：把触屏窄屏（coarse pointer 且视口 ≤ 768px）从官方界面跳转过来 |
 | `mobile/` | 独立移动页：原生 JS 单页应用，不加载官方前端、不走打包器 |
 
@@ -223,7 +229,8 @@ sudo systemctl restart dsh-web
 
 ## 开发
 
-本地调试建议使用独立的 `DSH_HOME` 与端口，避免影响生产数据：
+本地开发用 Node.js 24（仓库带 `.nvmrc`，`nvm use` 即可），建议使用独立的 `DSH_HOME`
+与端口，避免影响生产数据：
 
 ```bash
 DSH_HOME=~/.dsh-test dsh --profile web --no-open --port 3099

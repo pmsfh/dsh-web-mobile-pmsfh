@@ -147,12 +147,17 @@ clone and run.
 
 ```text
 dsh-web-mobile-pmsfh/
-├─ lib/index.js       host half: static routes behind the login gate
+├─ lib/
+│  ├─ index.js        host half: static routes behind the login gate
+│  └─ html-locale.js  first-frame HTML title and lang
 ├─ client/client.js   desktop client: redirect narrow screens to the mobile page
 ├─ mobile/            mobile page
 │  ├─ index.html
 │  ├─ app.js / app.css
 │  └─ vendor/         markdown-it and CJK punctuation patch
+├─ test/              automated tests (node:test)
+├─ tools/e2e/         pre-release smoke script, not run in CI
+├─ .github/           CI checks
 ├─ cordis.patch.yml   plugin mount configuration
 ├─ types.d.ts         protocol and data shapes
 └─ tsconfig.json      type-check only, no emit
@@ -167,6 +172,7 @@ profile's layer stack:
 | Part | Role |
 | --- | --- |
 | `lib/index.js` | Host half: static routes behind the DSH login gate — on 0.2.3 DSH authenticates the route and hands the admitted Peer to the handler; on 0.2.2 the handler falls back to the `connection.admit` check |
+| `lib/html-locale.js` | Host half: picks the first-frame HTML `lang` and title from `Accept-Language`, matching the page's own language choice |
 | `client/client.js` | Client half: bounces phones (coarse pointer, ≤ 768px) to the mobile page |
 | `mobile/` | The mobile page: a vanilla JS single-page app, no official frontend, no bundler |
 
@@ -315,8 +321,8 @@ sudo systemctl restart dsh-web
 
 ## Development
 
-For local debugging, use a separate `DSH_HOME` and port so production data is
-unaffected:
+Local development uses Node.js 24 (the repo ships an `.nvmrc`, so `nvm use`
+works); use a separate `DSH_HOME` and port so production data is unaffected:
 
 ```bash
 DSH_HOME=~/.dsh-test dsh --profile web --no-open --port 3099

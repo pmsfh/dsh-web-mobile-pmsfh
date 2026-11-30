@@ -152,6 +152,7 @@
     pendingOpen: '点开对应会话处理',
     pendingSubmitFail: '提交失败，请重试',
     sendFail: '发送失败',
+    rpcTimeout: '请求超时，请重试',
     sessionActions: '会话操作',
     archive: '归档此会话',
     archived: '已归档',
@@ -297,6 +298,7 @@
     pendingOpen: 'Open the conversation to handle it',
     pendingSubmitFail: 'Submit failed, please retry',
     sendFail: 'Send failed',
+    rpcTimeout: 'Request timed out, please retry',
     sessionActions: 'Session actions',
     archive: 'Archive this session',
     archived: 'Archived',
@@ -416,24 +418,43 @@
     '$events/result': ['$events/result', wrapSelf],
   }
 
+  /** 一元 RPC 的默认等待上限；到点按超时处理。 */
+  var RPC_TIMEOUT_MS = 60000
+  /** 附件上传单独放宽：上限 8 MB 的文件转 base64 约 10.7 MB，弱网下 60 秒传不完。 */
+  var UPLOAD_TIMEOUT_MS = 300000
+
   /**
    * Unary RPC via POST /api/<endpoint>. Result shapes per method live in
    * ../types.d.ts (SessionListResult, DirectoryListResult, FileUploadResult, …).
    * @param {string} method ENDPOINTS key, or a raw `<namespace>/<method>` when unmapped
    * @param {Record<string, unknown>} [payload] named args, translated by the endpoint table
+   * @param {number} [timeoutMs] 该调用的等待上限，缺省 RPC_TIMEOUT_MS
    * @returns {Promise<any>} the response envelope's `value` on ok; throws Error with `.code` otherwise
    */
-  function rpc(method, payload) {
+  function rpc(method, payload, timeoutMs) {
     var map = ENDPOINTS[method] || [method, wrapSelf]
     var endpoint = map[0]
+    // 弱网下不让请求无限期挂着：到点中止连接并提示一次，调用方照常收到拒绝。
+    // 抛出的错误带 timeout 标记：自带失败提示的调用方据此跳过，同一次超时只弹一条。
+    var ctrl = new AbortController()
+    var timer = setTimeout(function () { ctrl.abort(); toast(T.rpcTimeout) }, timeoutMs || RPC_TIMEOUT_MS)
+    var settle = function () { clearTimeout(timer) }
     return fetch('/api/' + endpoint, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ type: 'client-request', rpcId: rpcId(), method: endpoint, payload: { args: map[1](payload || {}) } }),
+      signal: ctrl.signal,
     }).then(function (r) {
+      settle()
       if (r.status === 401) { gotoLogin(); throw new Error('unauthorized') }
       if (!r.ok) throw new Error('HTTP ' + r.status)
       return r.json()
+    }, function (e) {
+      settle()
+      if (!ctrl.signal.aborted) throw e
+      var te = /** @type {Error & {timeout?: boolean}} */ (new Error('rpc timeout'))
+      te.timeout = true
+      throw te
     }).then(function (full) {
       var res = full && full.result
       if (!res) throw new Error('bad envelope')
@@ -445,6 +466,9 @@
       return res.value
     })
   }
+
+  /** rpc() 超时抛出的错误带 timeout 标记；自带失败提示的调用方据此跳过自己的提示。 */
+  function isRpcTimeout(/** @type {any} */ e) { return !!(e && e.timeout === true) }
 
   // ── remote.mux: logical streams over one WebSocket ──────────
   // Internal event bus keeps the rc.2 handler registry shape: real frames and
@@ -2793,7 +2817,10 @@
         paintAttachChips(sessionId)
       }).catch(function (e) {
         console.error('[prompt]', e)
-        toast(T.sendFail)
+        // 中止只取消客户端等待，不撤销服务端入队：服务端若已收下这条消息，重发会重复入队；
+        // 60 秒对入队回执很宽裕，这里不做 requestId 去重。
+        // 超时提示 rpc() 已弹过，只对其它失败弹「发送失败」。
+        if (!isRpcTimeout(e)) toast(T.sendFail)
         // 没发出去的文字放回输入框；用户若已开始打新的，不覆盖。
         if (!input.value) {
           input.value = text
@@ -2929,7 +2956,7 @@
       if (f.size > MAX_ATTACH_BYTES) { toast(T.fileTooBig); return }
       toast(T.uploading)
       fileToBase64(f, function (b64) {
-        rpc('fileUploads/upload', { agentId: sessionId, request: { data: b64, name: f.name } })
+        rpc('fileUploads/upload', { agentId: sessionId, request: { data: b64, name: f.name } }, UPLOAD_TIMEOUT_MS)
           .then(function (/** @type {FileUploadResult} */ v) {
             b64 = '' // 请求体已交出，尽早释放这份全文
             if (!v || !v.receiptId) { toast(T.uploadFail); return }
@@ -2938,7 +2965,8 @@
             paintComposer()
             toast(T.uploaded + f.name)
           })
-          .catch(function (e) { b64 = ''; console.error('[upload]', e); toast(T.uploadFail) })
+          // 超时提示 rpc() 已弹过，只对其它失败弹「上传失败」。
+          .catch(function (e) { b64 = ''; console.error('[upload]', e); if (!isRpcTimeout(e)) toast(T.uploadFail) })
       }, function () { toast(T.uploadFail) })
     })
     inp.click()

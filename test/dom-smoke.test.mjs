@@ -73,6 +73,9 @@ const ARCHIVED = ['s5']
 
 // opts.storage：app.js 跑之前先写进 localStorage 的键值（测本机偏好的读档路径）。
 // opts.cssVars：app.js 跑之前先写到 <html> 行内样式的 CSS 变量（覆盖样式表里的值）。
+// opts.rpcHang：路径后缀列表，命中的 RPC 永不返回，直到 fetch 收到中止信号。
+// opts.longTimerMs：把 app.js 里 60 秒及以上的定时器缩到这个毫秒数（只用来测超时）。
+// opts.timerLog：数组，记下 app.js 每个 setTimeout 的原始时长（用来分辨不同请求的上限）。
 function createApp(opts = {}) {
   const errors = []
   const virtualConsole = new VirtualConsole()
@@ -89,12 +92,18 @@ function createApp(opts = {}) {
   window.addEventListener('unhandledrejection', (event) => errors.push(`rejection:${String(event.reason)}`))
 
   const calls = []
+  const hang = opts.rpcHang || []
   // opts.rpc：按路径后缀给 RPC 返回自定义 value；返回 { __error } 则模拟业务错误。
   const RPC = opts.rpc || {}
   window.fetch = async (url, init = {}) => {
     const path = String(url)
     const body = init.body ? JSON.parse(init.body) : null
-    calls.push({ path, body })
+    calls.push({ path, body, signal: init.signal })
+    if (hang.some((suffix) => path.endsWith(suffix))) {
+      return new Promise((_, reject) => {
+        init.signal.addEventListener('abort', () => reject(new window.DOMException('aborted', 'AbortError')))
+      })
+    }
     let value = {}
     if (path.endsWith('/api/session/list')) value = { items: opts.sessions || SESSIONS }
     else if (path.endsWith('/api/session/models')) value = { groups: [] }
@@ -130,6 +139,11 @@ function createApp(opts = {}) {
   }
   for (const [name, value] of Object.entries(opts.cssVars || {})) window.document.documentElement.style.setProperty(name, value)
   const context = dom.getInternalVMContext()
+  if (opts.longTimerMs || opts.timerLog) {
+    // 只缩短长定时器（rpc 的超时），重连退避等短定时器照旧；记下原始时长再缩。
+    context.__timerLog = opts.timerLog || []
+    vm.runInContext(`(function () { var real = setTimeout; setTimeout = function (fn, ms) { __timerLog.push(ms); return real(fn, ${opts.longTimerMs ? `ms >= 60000 ? ${Number(opts.longTimerMs)} : ms` : 'ms'}) } })()`, context)
+  }
   vm.runInContext(mdSource, context, { filename: mdPath })
   vm.runInContext(cjkSource, context, { filename: cjkPath })
   vm.runInContext(appSource, context, { filename: appPath })
@@ -141,6 +155,20 @@ function createApp(opts = {}) {
   ws.emit('ws', { type: 'baseline', value: { items: opts.workspaces || WORKSPACES, archivedSessionIds: ARCHIVED } })
 
   return { dom, window, document: window.document, ws, calls, errors }
+}
+
+// 记下 toast 先后显示过的文字：toast 复用同一个 .mtoast 元素，只改它的文本节点。
+function watchToasts(app) {
+  const texts = []
+  const node = (m) => (m.type === 'characterData' ? m.target : m.addedNodes[0])
+  const observer = new app.window.MutationObserver((records) => {
+    for (const m of records) {
+      const n = node(m)
+      if (n && n.nodeType === 3 && n.parentElement && n.parentElement.classList.contains('mtoast')) texts.push(n.textContent)
+    }
+  })
+  observer.observe(app.document.body, { subtree: true, childList: true, characterData: true })
+  return texts
 }
 
 async function openChat(app, id = 's1') {
@@ -269,6 +297,97 @@ test('chat snapshot folds messages, markdown and tool cards', async (t) => {
   await waitFor(() => app.document.querySelectorAll('.msg.assistant.live').length === 0)
   assert.ok(app.document.querySelectorAll('.msg.assistant .md strong').length >= 2)
   assert.deepEqual(app.errors, [])
+})
+
+test('a hung RPC is cut off at the timeout and the page says so; a timely one is not', async (t) => {
+  // 快照建好输入区就会拉模型目录（POST /api/session/modelCatalog）；这一次永不返回。
+  const hung = createApp({ rpcHang: ['/api/session/modelCatalog'], longTimerMs: 20 })
+  t.after(() => hung.dom.window.close())
+  await waitFor(() => hung.document.querySelectorAll('.srow').length === 3)
+  await openChat(hung)
+  emitSnapshot(hung, [])
+  await waitFor(() => hung.document.querySelector('.mtoast.show'))
+  assert.equal(hung.document.querySelector('.mtoast').textContent, 'Request timed out, please retry')
+  const call = hung.calls.find((c) => c.path.endsWith('/api/session/modelCatalog'))
+  assert.ok(call.signal, 'the request carries an abort signal')
+  assert.equal(call.signal.aborted, true, 'the fetch was aborted, not just reported')
+
+  // 按时返回的请求把定时器清掉了：同样的压缩时长下不会冒出超时提示。
+  const timely = createApp({ longTimerMs: 20 })
+  t.after(() => timely.dom.window.close())
+  await waitFor(() => timely.document.querySelectorAll('.srow').length === 3)
+  await openChat(timely)
+  emitSnapshot(timely, [])
+  await waitFor(() => timely.calls.some((c) => c.path.endsWith('/api/session/modelCatalog')))
+  await sleep(120)
+  assert.equal(timely.document.querySelector('.mtoast.show'), null)
+  assert.equal(timely.calls.find((c) => c.path.endsWith('/api/session/modelCatalog')).signal.aborted, false)
+  assert.deepEqual(timely.errors, [])
+  assert.deepEqual(hung.errors, [])
+})
+
+test('an upload waits its own 300 seconds, and its timeout is announced once', async (t) => {
+  const timerLog = []
+  const app = createApp({ rpcHang: ['/api/fileUploads/upload'], longTimerMs: 20, timerLog })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  emitSnapshot(app, [])
+  await waitFor(() => app.document.querySelector('.c-input'))
+  await waitFor(() => app.calls.some((c) => c.path.endsWith('/api/session/modelCatalog')))
+  await sleep(120)
+  const toasts = watchToasts(app)
+
+  // pickAndUpload 自建一个 file input 并点开系统选择器：截下这个 input，绕过对话框直接塞文件。
+  const realCreate = app.document.createElement.bind(app.document)
+  let picker = null
+  app.document.createElement = (tag, ...rest) => {
+    const n = realCreate(tag, ...rest)
+    if (tag === 'input') { picker = n; n.click = () => {} }
+    return n
+  }
+  app.document.querySelector('.c-attach').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('Add attachment')).click()
+  await waitFor(() => picker)
+  app.document.createElement = realCreate
+  Object.defineProperty(picker, 'files', { value: [new app.window.File(['hello'], 'a.txt')] })
+  const timersBefore = timerLog.length
+  picker.dispatchEvent(new app.window.Event('change'))
+
+  const upload = () => app.calls.find((c) => c.path.endsWith('/api/fileUploads/upload'))
+  await waitFor(() => upload())
+  assert.ok(upload().signal, 'the upload carries an abort signal')
+  // 上传的上限是 300 秒，不是其余一元请求的 60 秒。
+  assert.deepEqual(timerLog.slice(timersBefore).filter((ms) => ms >= 60000), [300000])
+  await waitFor(() => upload().signal.aborted)
+  await sleep(60)
+  // 超时提示 rpc() 已弹过，上传的 catch 不再叠一条「上传失败」。
+  assert.deepEqual(toasts, ['Uploading…', 'Request timed out, please retry'])
+  assert.deepEqual(app.errors.filter((e) => !String(e).startsWith('[upload]')), [])
+})
+
+test('a timed-out send is announced once and the text goes back in the composer', async (t) => {
+  const app = createApp({ rpcHang: ['/api/session/prompt'], longTimerMs: 20 })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  emitSnapshot(app, [])
+  await waitFor(() => app.document.querySelector('.c-input'))
+  await waitFor(() => app.calls.some((c) => c.path.endsWith('/api/session/modelCatalog')))
+  await sleep(120)
+  const toasts = watchToasts(app)
+
+  const input = app.document.querySelector('.c-input')
+  input.value = '发不出去的话'
+  input.dispatchEvent(new app.window.Event('input', { bubbles: true }))
+  app.document.querySelector('.c-send').click()
+  await waitFor(() => app.document.querySelector('.c-send').disabled === false)
+  await sleep(60)
+  // 超时提示 rpc() 已弹过，发送的 catch 不再叠一条「发送失败」；文字照常放回输入框。
+  assert.deepEqual(toasts, ['Request timed out, please retry'])
+  assert.equal(input.value, '发不出去的话')
+  assert.deepEqual(app.errors.filter((e) => !String(e).startsWith('[prompt]')), [])
 })
 
 test('approval modal shows the command, traps focus and answers once', async (t) => {

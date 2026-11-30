@@ -3356,7 +3356,8 @@
       dropBusy(entry.eventId)
     }).catch(function (e) {
       console.error('[answer]', e)
-      toast(T.pendingSubmitFail)
+      // 超时提示 rpc() 已弹过，只对其它失败弹「提交失败」；条目留在待处理表，稍后可重答。
+      if (!isRpcTimeout(e)) toast(T.pendingSubmitFail)
     })
   }
 

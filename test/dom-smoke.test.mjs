@@ -390,6 +390,31 @@ test('a timed-out send is announced once and the text goes back in the composer'
   assert.deepEqual(app.errors.filter((e) => !String(e).startsWith('[prompt]')), [])
 })
 
+test('a timed-out approval answer is announced once and stays pending for a retry', async (t) => {
+  const app = createApp({ rpcHang: ['/api/$events/result'], longTimerMs: 20 })
+  t.after(() => app.dom.window.close())
+  await openChatWithCard(app)
+  await waitFor(() => app.calls.some((c) => c.path.endsWith('/api/session/modelCatalog')))
+  await sleep(120)
+  const toasts = watchToasts(app)
+
+  app.window.__dshwm.dispatch(
+    'approval/request',
+    { toolName: 'terminal_send', reason: 'run the probe', callId: 'c1' },
+    { clientId: 'client-1', eventId: 'ap1', agentId: 's1' },
+  )
+  await waitFor(() => app.document.querySelector('.sheet'))
+  await sleep(80)
+  app.document.querySelector('.sheet-actions .btn-primary').click()
+  await waitFor(() => !app.document.querySelector('.sheet'))
+  await sleep(60)
+  // 超时提示 rpc() 已弹过，应答的 catch 不再叠一条「提交失败」。
+  assert.deepEqual(toasts, ['Request timed out, please retry'])
+  // 条目留在待处理表：顶栏计数还在，点开能重答。
+  assert.equal(app.document.querySelector('.hd .pending').hidden, false)
+  assert.deepEqual(app.errors.filter((e) => !String(e).startsWith('[answer]')), [])
+})
+
 test('approval modal shows the command, traps focus and answers once', async (t) => {
   const app = createApp()
   t.after(() => app.dom.window.close())

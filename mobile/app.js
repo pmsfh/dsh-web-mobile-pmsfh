@@ -3554,10 +3554,13 @@
     }
     sheet.appendChild(body)
 
+    // S9: an approval is a high-risk gate — the visual weight must not push
+    // the user toward allowing. Deny takes the filled primary button, allow
+    // steps down to the outlined secondary; positions stay put.
     var acts = el('div', 'sheet-actions')
-    var deny = el('button', 'btn-ghost', T.deny)
+    var deny = el('button', 'btn-primary', T.deny)
     deny.addEventListener('click', function () { submitBusy(entry, 'rejected') })
-    var allow = el('button', 'btn-primary', T.allow)
+    var allow = el('button', 'btn-ghost', T.allow)
     allow.addEventListener('click', function () { submitBusy(entry, 'allowed-once') })
     acts.appendChild(deny); acts.appendChild(allow)
     sheet.appendChild(acts)

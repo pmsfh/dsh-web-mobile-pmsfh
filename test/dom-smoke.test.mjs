@@ -583,9 +583,37 @@ test('approval modal shows the command, traps focus and answers once', async (t)
   const answer = app.calls.find((call) => call.path.includes('$events/result'))
   assert.ok(answer)
   assert.equal(answer.body.payload.args.outcome.kind, 'result')
-  assert.equal(answer.body.payload.args.outcome.value, 'allowed-once')
+  // 主按钮是「拒绝」：点主按钮走的已是 rejected 路径。
+  assert.equal(answer.body.payload.args.outcome.value, 'rejected')
   assert.equal(app.document.getElementById('app').inert, false)
   assert.equal(app.document.querySelector('.hd .pending').hidden, true)
+  assert.deepEqual(app.errors, [])
+})
+
+test('approval keeps Deny on the primary button with Allow once as the secondary', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await openChatWithCard(app)
+
+  app.window.__dshwm.dispatch(
+    'approval/request',
+    { toolName: 'terminal_send', reason: 'run the probe', callId: 'c1' },
+    { clientId: 'client-1', eventId: 'ap1', agentId: 's1' },
+  )
+  await waitFor(() => app.document.querySelector('.sheet'))
+  await sleep(80)
+
+  const primary = app.document.querySelector('.sheet-actions .btn-primary')
+  const ghost = app.document.querySelector('.sheet-actions .btn-ghost')
+  assert.equal(primary.textContent, 'Deny')
+  assert.equal(ghost.textContent, 'Allow once')
+
+  ghost.click()
+  await waitFor(() => !app.document.querySelector('.sheet'))
+  await waitFor(() => app.document.querySelector('.hd .pending').hidden === true)
+  const answer = app.calls.find((call) => call.path.includes('$events/result'))
+  assert.ok(answer)
+  assert.equal(answer.body.payload.args.outcome.value, 'allowed-once')
   assert.deepEqual(app.errors, [])
 })
 

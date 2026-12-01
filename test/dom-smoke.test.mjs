@@ -1473,3 +1473,217 @@ test('the folder picker keeps its confirm button at the bottom of the scrolling 
   assert.equal(createCalls(app)[0].body.payload.args.request.path, '/home/ubuntu/proj')
   assert.deepEqual(app.errors, [])
 })
+
+// ── 失败反馈小修包（PR-B：S13/S17/S18/O6/O7/O8） ─────────────────
+
+test('sign-out asks for confirmation before logging out', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  // jsdom 不实现 form.submit()：桩成记录器，顺便验证提交时机。
+  const submits = []
+  app.window.HTMLFormElement.prototype.submit = function () { submits.push(this.getAttribute('action')) }
+
+  app.document.querySelector('.hd button[aria-label="Settings"]').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].at(-1).click()
+  await waitFor(() => app.document.querySelector('.cs-confirm'))
+  assert.equal(submits.length, 0, 'nothing is submitted before the confirm')
+  assert.match(app.document.querySelector('.cs-confirm-title').textContent, /Sign out/)
+
+  // 取消：弹层关掉，留在设置面板，依旧没有提交。
+  app.document.querySelector('.cs-confirm .btn-ghost').click()
+  await waitFor(() => !app.document.querySelector('.cs-confirm'))
+  assert.ok(app.document.querySelector('.sheet'), 'the settings sheet stays open on cancel')
+  assert.equal(submits.length, 0)
+
+  // 再来一次并确认：这次才提交登出表单。
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].at(-1).click()
+  await waitFor(() => app.document.querySelector('.cs-confirm'))
+  app.document.querySelector('.cs-confirm .btn-primary').click()
+  await waitFor(() => submits.length === 1)
+  assert.match(submits[0], /\/auth\/logout/)
+  assert.deepEqual(app.errors, [])
+})
+
+test('a failed model switch toasts and keeps the model sheet open', async (t) => {
+  const app = createApp({ rpc: {
+    'session/modelCatalog': () => ({ groups: [{ id: 'prov1', models: [{ id: 'm1', name: 'Model One', model: 'm1' }] }] }),
+    'session/selectModel': () => ({ __error: 'boom' }),
+  } })
+  t.after(() => app.dom.window.close())
+  await openChat(app)
+  app.document.querySelector('.hd .hd-model').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  const toasts = watchToasts(app)
+
+  app.document.querySelector('.sheet .sheet-item').click()
+  await waitFor(() => toasts.length > 0)
+  assert.equal(toasts[0], 'Failed to switch model')
+  assert.ok(app.document.querySelector('.sheet'), 'the sheet stays open so the switch can be retried')
+  assert.deepEqual(app.errors.filter((e) => !String(e).includes('[selectModel]')), [])
+})
+
+test('a failed effort pick toasts the effort message and stays in the sheet', async (t) => {
+  const app = createApp({ rpc: {
+    'session/modelCatalog': () => ({ groups: [{ id: 'prov1', models: [{
+      id: 'm1', name: 'Model One', model: 'm1',
+      reasoning: { defaultEffort: 'low', efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] },
+    }] }] }),
+    'session/selectModel': () => ({ __error: 'boom' }),
+  } })
+  t.after(() => app.dom.window.close())
+  await openChat(app)
+  // 快照带上当前模型选中态（provider/model/effort 与目录对齐）。
+  app.ws.emit('sf-s1', {
+    type: 'snapshot', header: { running: false }, cursor: 10, hasMore: false,
+    projections: { values: { modelSelection: { next: { provider: 'prov1', model: 'm1', reasoningEffort: 'low' } } } },
+    records: [],
+  })
+  await waitFor(() => app.document.querySelector('.hd .hd-model') && app.document.querySelector('.hd .hd-model').textContent === 'm1')
+  app.document.querySelector('.hd .hd-model').click()
+  await waitFor(() => app.document.querySelectorAll('.effort-chip').length === 2)
+  const toasts = watchToasts(app)
+
+  ;[...app.document.querySelectorAll('.effort-chip')].find((c) => c.textContent === 'High').click()
+  await waitFor(() => toasts.length > 0)
+  assert.equal(toasts[0], 'Failed to set reasoning effort', 'the effort failure says so, not “model list unavailable”')
+  assert.ok(app.document.querySelector('.sheet'), 'the sheet stays open so another effort can be picked')
+  assert.deepEqual(app.errors.filter((e) => !String(e).includes('[selectModel effort]')), [])
+})
+
+test('a failed stop toasts instead of staying silent', async (t) => {
+  const app = createApp({ rpc: { 'session/cancel': () => ({ __error: 'boom' }) } })
+  t.after(() => app.dom.window.close())
+  await openChat(app, 's1')
+  app.ws.emit('sf-s1', { type: 'snapshot', header: { running: true }, cursor: 10, hasMore: false, projections: { values: {} }, records: [] })
+  await waitFor(() => app.document.querySelector('.c-send') && app.document.querySelector('.c-send').textContent === '■')
+  const toasts = watchToasts(app)
+
+  app.document.querySelector('.c-send').click()
+  await waitFor(() => toasts.length > 0)
+  assert.equal(toasts[0], 'Stop failed. Try again.')
+  assert.deepEqual(app.errors.filter((e) => !String(e).includes('[cancel]')), [])
+})
+
+test('scroll-to-bottom jumps instantly under prefers-reduced-motion', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await openChat(app)
+  emitSnapshot(app, [
+    { event: { seq: 1, type: 'user/message', time: Date.now(), data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'hello' }] } } },
+  ])
+  await waitFor(() => app.document.querySelector('.chat .msg'))
+  // smooth 分支只有真的支持 scrollTo 才走得到：桩一个记录器。
+  const box = app.document.querySelector('.chat')
+  const scrolls = []
+  box.scrollTo = (o) => scrolls.push(o)
+  let reduce = true
+  app.window.matchMedia = (q) => ({ matches: reduce && q.includes('reduce'), media: q, addEventListener() {}, removeEventListener() {} })
+
+  app.document.querySelector('.jump-down').click()
+  await sleep(20)
+  assert.deepEqual(scrolls, [], 'no smooth scroll is requested under reduced motion')
+  assert.equal(box.scrollTop, box.scrollHeight, 'the box lands at the bottom right away')
+
+  // 恢复动态效果：回底回到 smooth 滚动（top 指向滚动高度，jsdom 无布局恒 0）。
+  reduce = false
+  app.document.querySelector('.jump-down').click()
+  assert.equal(scrolls.length, 1, 'smooth scrolling is back when motion is allowed')
+  assert.equal(scrolls[0].behavior, 'smooth')
+  assert.equal(scrolls[0].top, box.scrollHeight)
+  assert.deepEqual(app.errors, [])
+})
+
+test('the question modal disables submit until every optioned question has a pick', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await openChatWithCard(app)
+  app.window.__dshwm.dispatch(
+    'user-questions/request',
+    {
+      questions: [
+        { id: 'q9a', header: 'Pick', question: 'Pick one', multiSelect: false, options: [{ label: 'A' }, { label: 'B' }] },
+        { id: 'q9b', question: 'Free text only', options: [] },
+      ],
+    },
+    { clientId: 'client-1', eventId: 'q9', agentId: 's1' },
+  )
+  await waitFor(() => app.document.querySelector('.q-text'))
+
+  const okBtn = app.document.querySelector('.sheet-actions .btn-primary')
+  assert.equal(okBtn.disabled, true, 'submit starts disabled while the optioned question has no pick')
+  okBtn.click()
+  await sleep(20)
+  assert.equal(app.calls.filter((c) => c.path.includes('$events/result')).length, 0, 'no answer goes out while disabled')
+
+  app.document.querySelector('.q-opt').click()
+  assert.equal(okBtn.disabled, false, 'a pick unlocks submit')
+  okBtn.click()
+  await waitFor(() => app.calls.some((c) => c.path.includes('$events/result')))
+  const answer = app.calls.find((c) => c.path.includes('$events/result'))
+  assert.deepEqual(answer.body.payload.args.outcome.value.answers[0].selected, ['A'])
+  assert.deepEqual(app.errors, [])
+})
+
+test('a non-empty custom answer unlocks submit on optioned questions', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await openChatWithCard(app)
+  app.window.__dshwm.dispatch(
+    'user-questions/request',
+    {
+      questions: [{
+        id: 'q10',
+        header: 'Pick',
+        question: 'Pick one',
+        multiSelect: false,
+        options: [{ label: 'A' }, { label: 'B' }],
+      }],
+    },
+    { clientId: 'client-1', eventId: 'q10', agentId: 's1' },
+  )
+  await waitFor(() => app.document.querySelector('.q-text'))
+
+  const okBtn = app.document.querySelector('.sheet-actions .btn-primary')
+  const input = app.document.querySelector('.q-custom')
+  assert.equal(okBtn.disabled, true, 'starts disabled with no pick and no custom text')
+
+  input.value = 'boot from the rescue image'
+  input.dispatchEvent(new app.window.Event('input', { bubbles: true }))
+  assert.equal(okBtn.disabled, false, 'a non-empty custom answer unlocks submit')
+
+  input.value = '   '
+  input.dispatchEvent(new app.window.Event('input', { bubbles: true }))
+  assert.equal(okBtn.disabled, true, 'whitespace-only custom text does not unlock submit')
+
+  input.value = 'boot from the rescue image'
+  input.dispatchEvent(new app.window.Event('input', { bubbles: true }))
+  okBtn.click()
+  await waitFor(() => app.calls.some((c) => c.path.includes('$events/result')))
+  const answer = app.calls.find((c) => c.path.includes('$events/result'))
+  assert.deepEqual(answer.body.payload.args.outcome.value.answers[0].selected, [])
+  assert.equal(answer.body.payload.args.outcome.value.answers[0].custom, 'boot from the rescue image')
+  assert.deepEqual(app.errors, [])
+})
+
+test('downloading a workspace file announces that it started', async (t) => {
+  const app = createApp({ rpc: {
+    'workspaceFiles/list': () => ({ entries: [{ name: 'a.txt', type: 'file' }] }),
+    'workspaceFiles/readBytes': () => ({ __error: 'boom' }),
+  } })
+  t.after(() => app.dom.window.close())
+  await openChat(app)
+  app.ws.emit('sf-s1', { type: 'snapshot', header: { running: false }, cursor: 10, hasMore: false, projections: { values: {} }, records: [] })
+  await waitFor(() => app.document.querySelector('.c-attach'))
+  app.document.querySelector('.c-attach').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('Download')).click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  const toasts = watchToasts(app)
+
+  app.document.querySelector('.sheet .sheet-item').click()
+  await waitFor(() => toasts.length > 0)
+  assert.equal(toasts[0], 'Download started', 'the click is acknowledged right away')
+  assert.deepEqual(app.errors.filter((e) => !String(e).includes('[download]')), [])
+})

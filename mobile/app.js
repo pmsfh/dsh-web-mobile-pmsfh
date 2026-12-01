@@ -118,11 +118,17 @@
     fileTooBig: '文件过大（上限 8 MB）',
     detach: '移除',
     logout: '退出登录',
+    logoutTitle: '退出登录？',
+    logoutDesc: '退出后需要重新登录才能继续。',
+    stopFail: '停止失败，请重试',
     settings: '设置',
     downloadFail: '下载失败',
+    downloadStart: '开始下载',
     noFiles: '工作区没有可下载的文件',
     modelLoading: '模型加载中…',
     modelFail: '模型列表不可用',
+    modelSwitchFail: '切换模型失败',
+    effortFail: '设置推理等级失败',
     modelEmpty: '暂无可用模型',
     modelPick: '选择模型',
     approvalTitle: '需要审批',
@@ -259,11 +265,17 @@
     fileTooBig: 'File too large (8 MB limit)',
     detach: 'Remove',
     logout: 'Sign out',
+    logoutTitle: 'Sign out?',
+    logoutDesc: 'You will need to sign in again to continue.',
+    stopFail: 'Stop failed. Try again.',
     settings: 'Settings',
     downloadFail: 'Download failed',
+    downloadStart: 'Download started',
     noFiles: 'No downloadable files in the workspace',
     modelLoading: 'Loading models…',
     modelFail: 'Model list unavailable',
+    modelSwitchFail: 'Failed to switch model',
+    effortFail: 'Failed to set reasoning effort',
     modelEmpty: 'No models available',
     modelPick: 'Select model',
     approvalTitle: 'Approval required',
@@ -1063,13 +1075,16 @@
     sheet.appendChild(font)
     var out = el('button', 'sheet-item danger', T.logout)
     out.addEventListener('click', function () {
-      closeSheet()
-      // gate 的 /auth/logout 只接受 POST：用原生 form 提交，零 JS 依赖。
-      var f = document.createElement('form')
-      f.method = 'POST'
-      f.action = '/auth/logout?next=' + encodeURIComponent('/dsh-web-mobile-pmsfh/')
-      document.body.appendChild(f)
-      f.submit()
+      // 登出丢掉的是整个会话上下文，误触不可逆：先过确认弹层（复用确认框管线，
+      // 与删除工作区同款），取消则留在设置面板。确认后再提交。
+      confirmDialog(T.logoutTitle, T.logoutDesc, T.logout, function () {
+        // gate 的 /auth/logout 只接受 POST：用原生 form 提交，零 JS 依赖。
+        var f = document.createElement('form')
+        f.method = 'POST'
+        f.action = '/auth/logout?next=' + encodeURIComponent('/dsh-web-mobile-pmsfh/')
+        document.body.appendChild(f)
+        f.submit()
+      })
     })
     sheet.appendChild(out)
   }
@@ -2061,11 +2076,18 @@
   function gapToBottom(/** @type {any} */ box) {
     return box.scrollHeight - box.scrollTop - box.clientHeight
   }
+  // 用户声明「减少动态效果」时，回底是定位操作不是动画：立即跳到底，
+  // 不做 smooth 滚动（流式期间被 smooth 拖着走，等待更久）。
+  function prefersReducedMotion() {
+    try {
+      return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+    } catch (/** @type {any} */ e) { return false }
+  }
   /** @param {any} box @param {any} [smooth] */
   function scrollBottom(box, smooth) {
     if (!box) return
     if (chat) chat.ignoreScrollUntil = Date.now() + 180
-    if (smooth && box.scrollTo) box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' })
+    if (smooth && !prefersReducedMotion() && box.scrollTo) box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' })
     else box.scrollTop = box.scrollHeight
     // Content can keep growing for a frame (fonts, images); re-pin once.
     requestAnimationFrame(function () {
@@ -2821,6 +2843,8 @@
       if (chat && chat.running) {
         rpc('session.cancel', { sessionId: sessionId }).catch(function (e) {
           console.error('[cancel]', e)
+          // 停止失败必须可见：用户以为停了，实际还在跑。超时已有统一提示。
+          if (!isRpcTimeout(e)) toast(T.stopFail)
         })
         return
       }
@@ -3049,6 +3073,9 @@
   }
 
   function downloadFile(/** @type {any} */ sessionId, /** @type {any} */ name) {
+    // 大文件走 multipart 流式下载，点击到浏览器落地有可见间隔：立即给一条
+    // 开始反馈，失败另有「下载失败」跟进，避免用户以为没点上。
+    toast(T.downloadStart)
     // readBytes 走 multipart/form-data：metadata 是 JSON 信封，字节在独立 part 里
     // （envelope.attachments[0].part），不是普通 JSON 响应。
     fetch('/api/workspaceFiles/readBytes', {
@@ -3225,7 +3252,11 @@
                     paintModelSeat()
                     renderModelSheet(sheet, sessionId)
                   }
-                }).catch(function (e) { console.error('[selectModel]', e) })
+                }).catch(function (e) {
+                  console.error('[selectModel]', e)
+                  // 切换失败只报错：面板本来就没关，留在原处可直接重试。
+                  if (!isRpcTimeout(e)) toast(T.modelSwitchFail)
+                })
               })
               sheet.appendChild(it)
             })(groups[gi], models[mi])
@@ -3262,7 +3293,8 @@
               chip.setAttribute('aria-pressed', on ? 'true' : 'false')
               chip.addEventListener('click', function () {
                 if (on) { closeSheet(); return } // already effective
-                closeSheet()
+                // 结果确定后才关面板：失败时留在面板里，换一档可直接再试；
+                // 成功路径与旧行为一致（选完等级面板关闭）。
                 /** @type {any} */
                 var payload = { sessionId: sessionId, provider: curRoute.provider, model: curRoute.model }
                 if (opt.effort !== undefined) payload.reasoningEffort = opt.effort
@@ -3272,9 +3304,11 @@
                     chat.projections.modelSelection = { next: r.selected, lastUsed: (chat.projections.modelSelection || {}).lastUsed || null }
                     paintModelSeat()
                   }
+                  closeSheet()
                 }).catch(function (e) {
                   console.error('[selectModel effort]', e)
-                  toast(T.modelFail)
+                  // 此前的 toast 是「模型列表不可用」，语义错位；超时已有统一提示。
+                  if (!isRpcTimeout(e)) toast(T.effortFail)
                 })
               })
               effRow.appendChild(chip)
@@ -3611,6 +3645,7 @@
                   chips[ci].classList.toggle('on', picked)
                   chips[ci].setAttribute('aria-checked', picked ? 'true' : 'false')
                 }
+                syncSubmitState()
               })
               optBox.appendChild(chip)
             })(opts[oi])
@@ -3619,7 +3654,10 @@
         }
         var custom = el('input', 'q-custom')
         custom.placeholder = T.customHint
-        custom.addEventListener('input', function () { picks[q.id].custom = custom.value })
+        custom.addEventListener('input', function () {
+          picks[q.id].custom = custom.value
+          syncSubmitState()
+        })
         block.appendChild(custom)
         sheet.appendChild(block)
       })(qs[qi])
@@ -3628,6 +3666,10 @@
     var later = el('button', 'btn-ghost', T.answerLater)
     later.addEventListener('click', closeAnswer) // 条目留在待处理表，顶栏计数仍可见
     var ok = el('button', 'btn-primary', T.answerSend)
+    // 带选项的问题既未选也未填写「其他」时禁用「提交」：完全空着的答案多半
+    // 是误触，且答案不可追回；「稍后回答」不受影响。填写「其他」或选中选项
+    // 即解锁。没有选项（纯自定义输入）的问题不阻塞提交。
+    ok.disabled = hasUnpickedRequired()
     ok.addEventListener('click', function () {
       var answers = []
       for (var qi2 = 0; qi2 < qs.length; qi2++) {
@@ -3640,6 +3682,15 @@
       }
       submitBusy(entry, { answers: answers })
     })
+    function hasUnpickedRequired() {
+      for (var qi3 = 0; qi3 < qs.length; qi3++) {
+        var p = picks[qs[qi3].id]
+        // 与提交侧「非空 custom」同一判断：trim 后有内容即算作答
+        if ((qs[qi3].options || []).length && !p.selected.length && !(p.custom && p.custom.trim())) return true
+      }
+      return false
+    }
+    function syncSubmitState() { ok.disabled = hasUnpickedRequired() }
     acts.appendChild(later); acts.appendChild(ok)
     sheet.appendChild(acts)
     answerEl = mask

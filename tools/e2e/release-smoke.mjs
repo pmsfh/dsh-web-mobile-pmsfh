@@ -9,12 +9,16 @@
  * Optional:
  *   DSH_SESSION_ID   open this session directly (needed when the list is empty)
  *   DSH_SEND_MESSAGE=1  send one real prompt (costs model tokens)
+ *   DSH_UPLOAD=1     upload one small temp file to the current session (mutates it)
+ *   DSH_DOWNLOAD=1   click the first workspace file and verify the toast (downloads it)
  *   CHROME_PATH      Chrome/Chromium executable (default: common Linux paths)
  *   CHROME_NO_SANDBOX=1  add --no-sandbox
  *
  * Exit code 0 = all checks passed, 1 = failure, 2 = missing setup.
  */
 import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import process from 'node:process'
 import { chromium } from 'playwright-core'
 
@@ -23,6 +27,8 @@ const USER = process.env.DSH_USER || ''
 const PASS = process.env.DSH_PASS || ''
 const SESSION_ID = process.env.DSH_SESSION_ID || ''
 const SEND_MESSAGE = process.env.DSH_SEND_MESSAGE === '1'
+const UPLOAD = process.env.DSH_UPLOAD === '1'
+const DOWNLOAD = process.env.DSH_DOWNLOAD === '1'
 
 const chromeCandidates = [
   process.env.CHROME_PATH,
@@ -39,16 +45,19 @@ function check(name, ok, detail = '') {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ` — ${detail}` : ''}`)
 }
 
-function mobileContext(browser, storageState, locale) {
-  return browser.newContext({
-    viewport: { width: 390, height: 844 },
+function mobileContext(browser, storageState, locale, options = {}) {
+  const contextOptions = {
+    viewport: { width: options.width || 390, height: options.height || 844 },
     deviceScaleFactor: 3,
     isMobile: true,
     hasTouch: true,
     locale,
     storageState,
     userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
-  })
+  }
+  if (options.colorScheme) contextOptions.colorScheme = options.colorScheme
+  if (options.reducedMotion) contextOptions.reducedMotion = options.reducedMotion
+  return browser.newContext(contextOptions)
 }
 
 async function login(page) {
@@ -91,6 +100,173 @@ async function openChat(page) {
   check('chat renders', true, `${messages} messages`)
 }
 
+async function checkFontSheet(page) {
+  const menu = page.locator('.hd button[aria-label="设置"]')
+  if (!(await menu.count())) {
+    check('font sheet', false, 'header settings menu missing')
+    return
+  }
+  const readSize = () => page.evaluate(() => {
+    const node = document.querySelector('.srow .t, .ws-name')
+    return node ? getComputedStyle(node).fontSize : ''
+  })
+  const before = await readSize()
+  if (!before) {
+    check('font sheet', true, 'no list text to measure')
+    return
+  }
+  await menu.click()
+  await page.waitForSelector('.sheet .sheet-item.si-row', { timeout: 5000 })
+  await page.locator('.sheet .sheet-item.si-row').click()
+  await page.waitForSelector('.fs-opt', { timeout: 5000 })
+  await page.locator('.fs-opt[data-scale="1.25"]').click()
+  await page.waitForTimeout(80)
+  const after = await readSize()
+  await page.locator('.fs-reset').click()
+  await page.waitForTimeout(80)
+  const reset = await readSize()
+  check('font sheet', before !== after && reset === before, `${before} -> ${after} -> ${reset}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(60)
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('.sheet', { state: 'detached', timeout: 5000 }).catch(() => {})
+}
+
+async function checkWorkspaceSheet(page) {
+  const head = page.locator('.ws-head').first()
+  if (!(await head.count())) {
+    check('workspace sheet', true, 'no workspace group')
+    return
+  }
+  await head.evaluate((node) => {
+    const touch = new Event('touchstart', { bubbles: true })
+    Object.defineProperty(touch, 'touches', { value: [{ clientX: 10, clientY: 10 }] })
+    node.dispatchEvent(touch)
+  })
+  await page.waitForTimeout(700)
+  try {
+    await page.waitForSelector('.sheet', { timeout: 5000 })
+  } catch (error) {
+    check('workspace sheet', false, 'sheet did not open')
+    return
+  }
+  const text = await page.locator('.sheet').innerText()
+  check('workspace sheet',
+    /重命名工作区|Rename workspace/.test(text) && /删除工作区|Delete workspace/.test(text),
+    text.slice(0, 80))
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('.sheet', { state: 'detached', timeout: 5000 }).catch(() => {})
+}
+
+async function checkAttachmentSheet(page) {
+  const attach = page.locator('.c-attach')
+  if (!(await attach.count())) {
+    check('attachment sheet', false, 'attach button missing')
+    return
+  }
+  await attach.click()
+  await page.waitForSelector('.sheet', { timeout: 5000 })
+  const rows = page.locator('.sheet .sheet-item')
+  const count = await rows.count()
+  check('attachment sheet', count >= 2, `${count} rows`)
+
+  if (UPLOAD) {
+    const upload = rows.filter({ hasText: /添加附件|Add attachment/ }).first()
+    if (!(await upload.count())) {
+      check('upload', false, 'upload row missing')
+    } else {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-e2e-'))
+      const file = path.join(dir, 'release-smoke.txt')
+      fs.writeFileSync(file, 'release smoke upload\n')
+      try {
+        const [chooser] = await Promise.all([
+          page.waitForEvent('filechooser', { timeout: 5000 }),
+          upload.click(),
+        ])
+        await chooser.setFiles(file)
+        await page.waitForFunction(() => {
+          const chips = [...document.querySelectorAll('.c-chip')]
+          return chips.some((node) => /release-smoke\.txt/.test(node.textContent || ''))
+        }, null, { timeout: 30000 })
+        check('upload', true, 'attachment chip rendered')
+      } catch (error) {
+        check('upload', false, error.message)
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    }
+    if (!(await page.locator('.sheet').count())) {
+      await attach.click()
+      await page.waitForSelector('.sheet', { timeout: 5000 })
+    }
+  }
+
+  const download = page.locator('.sheet .sheet-item').filter({ hasText: /下载工作区文件|Download workspace file/ }).first()
+  if (!(await download.count())) {
+    check('download sheet', false, 'download row missing')
+    await page.keyboard.press('Escape')
+    return
+  }
+  await download.click()
+  await page.waitForSelector('.sheet', { timeout: 5000 })
+  const files = await page.locator('.sheet .sheet-item').count()
+  const empties = await page.locator('.sheet-empty').count()
+  check('download sheet', files > 0 || empties > 0, `${files} files / ${empties} empty`)
+  if (DOWNLOAD && files > 0) {
+    await page.locator('.sheet .sheet-item').first().click()
+    await page.waitForSelector('.mtoast', { timeout: 10000 })
+    const toast = await page.locator('.mtoast').innerText()
+    check('download start', /开始下载|Download started/.test(toast), toast)
+  } else {
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('.sheet', { state: 'detached', timeout: 5000 }).catch(() => {})
+  }
+}
+
+async function checkQuestionModal(page) {
+  let submitted = null
+  const resultRoute = /\/api\/\$events\/result$/
+  await page.route(resultRoute, async (route) => {
+    try { submitted = route.request().postDataJSON() } catch (e) { submitted = null }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ result: { ok: true, value: {} } }),
+    })
+  })
+  try {
+    await page.evaluate(() => {
+      const sessionId = location.hash.split('/').pop()
+      window.__dshwm.dispatch(
+        'user-questions/request',
+        {
+          questions: [{
+            id: 'q1',
+            header: 'Release smoke',
+            question: 'Pick one',
+            options: [{ label: 'A' }, { label: 'B' }],
+          }],
+        },
+        { clientId: 'release-smoke', eventId: 'release-smoke-question', agentId: sessionId },
+      )
+    })
+    await page.waitForSelector('.q-opt', { timeout: 5000 })
+    const submit = page.locator('.sheet-actions .btn-primary')
+    check('question modal', await submit.isDisabled(), 'submit starts disabled')
+    await page.locator('.q-opt').first().click()
+    check('question submit enabled', !(await submit.isDisabled()))
+    await submit.click()
+    await page.waitForTimeout(200)
+    const answers = submitted && submitted.payload && submitted.payload.args
+      && submitted.payload.args.outcome && submitted.payload.args.outcome.value
+      && submitted.payload.args.outcome.value.answers
+    check('question submit payload',
+      Array.isArray(answers) && answers[0] && answers[0].selected[0] === 'A',
+      JSON.stringify(answers))
+  } finally {
+    await page.unroute(resultRoute).catch(() => {})
+  }
+}
 async function checkModelSheet(page) {
   await page.locator('.hd-model').click()
   await page.waitForSelector('.sheet', { timeout: 10000 })
@@ -121,8 +297,8 @@ async function checkApprovalModal(page) {
   await page.waitForSelector('.sheet', { state: 'detached', timeout: 5000 }).catch(() => {})
 }
 
-async function checkLanguage(browser, storageState, locale, expectedLang, expectedHeading) {
-  const context = await mobileContext(browser, storageState, locale)
+async function checkLanguage(browser, storageState, locale, expectedLang, expectedHeading, options = {}) {
+  const context = await mobileContext(browser, storageState, locale, options)
   const page = await context.newPage()
   page.setDefaultTimeout(15000)
   const errors = []
@@ -135,6 +311,14 @@ async function checkLanguage(browser, storageState, locale, expectedLang, expect
     const heading = await page.locator('.hd h1').innerText()
     const title = await page.title()
     check(`language ${locale}`, lang === expectedLang && heading === expectedHeading, `${lang} / ${heading} / ${title}`)
+    const metrics = await page.evaluate(() => ({
+      overflow: document.documentElement.scrollWidth - window.innerWidth,
+      dark: matchMedia('(prefers-color-scheme: dark)').matches,
+      reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+    }))
+    check(`language ${locale} layout`, metrics.overflow <= 1, `${metrics.overflow}px overflow`)
+    if (options.colorScheme === 'dark') check(`language ${locale} dark`, metrics.dark)
+    if (options.reducedMotion === 'reduce') check(`language ${locale} reduced-motion`, metrics.reduced)
     check(`language ${locale} console`, errors.length === 0, errors.join(' | '))
   } finally {
     await context.close()
@@ -176,6 +360,8 @@ try {
   badResponses.length = 0
 
   await openList(page)
+  await checkFontSheet(page)
+  await checkWorkspaceSheet(page)
   let chatReady = false
   try {
     await openChat(page)
@@ -184,6 +370,8 @@ try {
     check('chat renders', false, error.message)
   }
   if (chatReady) {
+    await checkAttachmentSheet(page)
+    await checkQuestionModal(page)
     await checkModelSheet(page)
     await checkApprovalModal(page)
     if (SEND_MESSAGE) {
@@ -204,6 +392,9 @@ try {
   const storageState = await context.storageState()
   await checkLanguage(browser, storageState, 'zh-CN', 'zh-CN', '会话')
   await checkLanguage(browser, storageState, 'en-US', 'en', 'Sessions')
+  await checkLanguage(browser, storageState, 'zh-CN', 'zh-CN', '会话', { width: 320, height: 700 })
+  await checkLanguage(browser, storageState, 'en-US', 'en', 'Sessions', { colorScheme: 'dark' })
+  await checkLanguage(browser, storageState, 'zh-CN', 'zh-CN', '会话', { reducedMotion: 'reduce' })
 } catch (error) {
   check('fatal', false, error.message)
 } finally {

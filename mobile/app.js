@@ -977,7 +977,17 @@
       back.addEventListener('click', function () { backToList() })
       hd.appendChild(back)
     }
-    hd.appendChild(el('h1', null, title))
+    // 标题块：会话页在标题下方多一行模型入口（opts.model = 会话 id），列表页只有
+    // 标题。模型入口原先在输入区独占一行，320 宽弹出键盘后聊天区被压到约三分之一。
+    var titleBox = el('div', 'hd-title')
+    titleBox.appendChild(el('h1', null, title))
+    if (opts.model) {
+      var modelBtn = el('button', 'hd-model', T.modelPick)
+      modelBtn.setAttribute('type', 'button')
+      modelBtn.addEventListener('click', function () { openModelSheet(opts.model) })
+      titleBox.appendChild(modelBtn)
+    }
+    hd.appendChild(titleBox)
     connEl = el('span', 'conn')
     connEl.setAttribute('role', 'status')
     setConn(connState)
@@ -1463,8 +1473,10 @@
             box.appendChild(el('div', 'ws-empty-hint', T.wsEmpty))
             // B1 covers the common first screen too: workspace exists but no
             // sessions yet — the group hint alone is a dead end without the
-            // primary action.
-            var gCta = el('button', 'btn-primary empty-cta', T.emptyCta)
+            // action. It is a quiet text link, not the first screen's primary
+            // button: several empty workspaces stack, and a column of heavy
+            // buttons reads as the main thing to do on the page.
+            var gCta = el('button', 'ws-empty-cta', T.emptyCta)
             gCta.setAttribute('type', 'button')
             gCta.addEventListener('click', function () {
               if (g.ws) openCreateSheet(g.ws.workspaceId, null, null, 'session')
@@ -1921,7 +1933,10 @@
           // workspace.create；取消面板不会留下空工作区。
           openCreateSheet(null, chosen.perm, { pendingPath: v.path }, 'workspace')
         })
-        sheet.appendChild(use)
+        // 钉在滚动区底部（.dir-use，sticky）：目录多时不用滚到底就能确认。
+        var useBar = el('div', 'dir-use')
+        useBar.appendChild(use)
+        sheet.appendChild(useBar)
       }
     }
   }
@@ -2419,7 +2434,8 @@
     app.textContent = ''
     var s = state.byId[id]
     var title = state.titles[id] || (s ? sessionTitle(s) : T.untitled)
-    app.appendChild(renderHead(title, { back: true, menu: true }))
+    var hd = renderHead(title, { back: true, menu: true, model: id })
+    app.appendChild(hd)
     app.appendChild(el('div', 'loading', T.loading))
 
     // 元素字段在快照或输入区建好之前为空，建好之后才会被读；类型按读的那一侧写。
@@ -2430,7 +2446,8 @@
       projections: null, running: !!(s && s.running),
       stick: true, ignoreScrollUntil: 0, jump: null,
       app: app, s: s,
-      input: null, sendBtn: null, attachRow: null, queueChip: null, queueCount: 0, modelBtn: null,
+      input: null, sendBtn: null, attachRow: null, queueChip: null, queueCount: 0,
+      modelBtn: hd.querySelector('.hd-model'),
     }))
     // rc.1: 历史+实时同源——session/follow 流首帧快照即尾部窗口，之后逐事件推送
     openFollow(id)
@@ -2444,7 +2461,9 @@
     // cursor 是日志切点（含被打包包走的 chunk 事件），maxSeq 从切点起算防重
     if (typeof chat.cursor === 'number' && chat.cursor > chat.maxSeq) chat.maxSeq = chat.cursor
     app.textContent = ''
-    app.appendChild(renderHead(state.titles[id] || (s ? sessionTitle(s) : T.untitled), { back: true, menu: true }))
+    var hd = renderHead(state.titles[id] || (s ? sessionTitle(s) : T.untitled), { back: true, menu: true, model: id })
+    app.appendChild(hd)
+    chat.modelBtn = hd.querySelector('.hd-model')
     chat.box = el('div', 'chat')
     chat.box.addEventListener('scroll', onChatScroll, { passive: true })
     app.appendChild(chat.box)
@@ -2850,24 +2869,18 @@
     row.appendChild(sendBtn)
     wrap.appendChild(row)
 
-    var meta = el('div', 'c-meta')
-    var modelBtn = el('button', 'c-model', '…')
-    modelBtn.addEventListener('click', function () { openModelSheet(sessionId) })
-    meta.appendChild(modelBtn)
-    wrap.appendChild(meta)
-
     app.appendChild(wrap)
     chat.input = input
     chat.sendBtn = sendBtn
     chat.attachRow = attachRow
     chat.queueChip = chip
-    chat.modelBtn = modelBtn
     chat.queueCount = 0
     paintComposer()
     paintAttachChips(sessionId)
 
-    // Model label for the chip: rc.1 起目录（session/modelCatalog）与当前
+    // Model label for the header seat: rc.1 起目录（session/modelCatalog）与当前
     // 模型（follow 快照 projections.modelSelection）分家，两者凑齐再落字。
+    // 席位本身（chat.modelBtn）由页头 renderHead 建，这里只取目录。
     state.modelCatalog = null
     rpc('session.models', {}).then(function (v) {
       state.modelCatalog = v

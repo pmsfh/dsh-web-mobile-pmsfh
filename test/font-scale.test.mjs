@@ -24,22 +24,23 @@ function declarationsBySelector() {
 
 // 固定区：页头与按钮、徽标与时间戳、面板自身的字号。
 const FIXED = [
-  '.hd', '.hd h1', '.hd .sub', '.hd button', '.hd .back', '.hd .pending',
-  '.ws-chev', '.ws-count', '.srow .go',
+  '.hd', '.hd h1', '.hd .sub', '.hd button', '.hd .back', '.hd .pending', '.hd .hd-model',
+  '.ws-chev', '.ws-count', '.srow .go', '.ws-empty-cta',
   '.jump-down', '.tsep', '.msg.user .mt', '.stopped', '.chatnote',
-  '.c-attach', '.c-send', '.c-model', '.c-chip', '.c-chip-x',
-  '.sheet-close', '.sheet-title', '.sheet-item', '.sheet-sec', '.sheet-empty',
+  '.c-attach', '.c-send', '.c-chip', '.c-chip-x',
+  '.sheet-close', '.sheet-title', '.sheet-sec', '.sheet-empty',
   '.sheet-back', '.sheet-nav-title', '.si-value', '.si-chev',
   '.btn-primary', '.btn-ghost', '.effort-chip',
   '.fs-chip', '.fs-status', '.fs-reset', '.fs-pv-title', '.fs-pv-menu', '.fs-pv-btn',
   '.fs-opt-name', '.fs-opt-px',
 ]
 // 阅读内容：对话流、列表文字、面板里供阅读后决策的正文（提问卡选项 .q-opt 与
-// 同卡的 .q-text / .q-detail 同随档位缩放）。
+// 同卡的 .q-text / .q-detail 同随档位缩放；选项行 .sheet-item 的文字随档位——模型名、
+// 权限选项、目录行都是读完再点的内容——但 min-height 与内边距不乘，控件尺寸不变）。
 const SCALED = [
   'body', '.msg', '.md h1', '.md h2', '.md h3', '.md h4', '.md code', '.md pre code', '.md table',
   'details.reasoning summary', '.reasoning-body', '.tc-head', '.tc-sum', '.tc-body pre', '.tc-result',
-  '.ws-name', '.srow .t', '.srow .m', '.empty', '.err',
+  '.ws-name', '.srow .t', '.srow .m', '.empty', '.err', '.sheet-item',
   '.ap-reason', '.ap-args', '.q-text', '.q-detail', '.q-opt', '.cs-confirm-desc',
 ]
 // 固定字体区：页头、面板与对话框壳、toast。换字体只作用正文，这些壳必须显式

@@ -25,8 +25,8 @@
   /* 字号与字体（设置面板）：app.js 按本机设置覆盖 --font-scale 与 --font-family。
      正文基准与三个字体栈只在这里写一次：--font-base 是各档读数与阅读内容的
      基准，--font-<id> 是字体族的唯一来源（app.js 只存 id、按 var() 引用）。
-     只有阅读内容引用 --font-scale / --font-family；页头、按钮、面板等固定区
-     保持裸 px 与系统字体。 */
+     只有阅读内容引用 --font-scale / --font-family；页头、按钮等固定区保持裸 px
+     与系统字体（面板的选项行 .sheet-item 例外：文字随档位，控件尺寸不变）。 */
   --font-scale: 1;
   --font-base: 15px;
   --font-sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
@@ -89,11 +89,21 @@ html, body {
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
-.hd h1 {
+/* 标题块占满剩余宽度：会话页在标题下方多一行模型入口（.hd-model），列表页只有
+   标题。固定 44px 高，在 52px 的页头里垂直居中。 */
+.hd-title {
   flex: 1;
+  min-width: 0;
+  height: 44px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.hd h1 {
   min-width: 0;
   font-size: 18px;
   font-weight: 600;
+  line-height: 22px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -118,6 +128,42 @@ html, body {
 }
 .hd button:active { background: var(--border); }
 .hd .back { font-size: 20px; padding: 0 6px; }
+/* 模型入口住在标题下方：原先在输入区独占一行，320 宽弹出键盘后聊天区只剩三分之一。
+   席位横向铺满 44px 标题块整行，短模型名也能拿到全行命中区（上内边距把 22px 文字行
+   上下撑满整块，负 margin 抵消）；右侧小三角示意可点。选择器带 .hd 是为了压过
+   .hd button 的通用按钮样式。 */
+.hd .hd-model {
+  position: relative;
+  z-index: 1;
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+  height: auto;
+  margin: -22px 0 0;
+  padding: 22px 0 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--text3);
+  font-size: 12px;
+  line-height: 22px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.hd .hd-model::after {
+  content: '';
+  display: inline-block;
+  width: 0;
+  height: 0;
+  margin-left: 4px;
+  border: 3px solid transparent;
+  border-top-color: currentColor;
+  vertical-align: 1px;
+}
+.hd .hd-model:active { background: none; color: var(--accent); }
 /* 待应答计数：有提问/审批没答时出现，点开跳到对应会话。
    视觉 36px 高，::before 把命中区上下各扩 4px 到 44px（审批入口，误触代价高）。 */
 .hd .pending {
@@ -692,23 +738,7 @@ details.reasoning[open] summary::before { content: '▾ '; }
 @media (prefers-color-scheme: dark) {
   .c-send.stopping { background: #dc2626; }
 }
-.c-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 4px 0;
-}
-.c-model {
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--bg);
-  color: var(--text2);
-  font-size: 13px;
-  padding: 5px 12px;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-}
-.c-model:active { color: var(--accent); }
+/* 模型入口住在页头标题下方（.hd-model），输入区不再为它单开一行。 */
 
 /* ── bottom sheet + modal ───────────────────────────────────── */
 .mask {
@@ -789,7 +819,9 @@ details.reasoning[open] summary::before { content: '▾ '; }
   border-radius: 12px;
   background: var(--bg);
   color: var(--text);
-  font-size: 15px;
+  /* 选项行的文字随字号档位（模型名、权限选项、目录行都是读完再点的内容）；
+     min-height 与内边距不乘倍率，控件尺寸不变。 */
+  font-size: calc(var(--font-base) * var(--font-scale));
   text-align: left;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
@@ -863,9 +895,10 @@ details.reasoning[open] summary::before { content: '▾ '; }
 .btn-ghost { border: 1px solid var(--border); background: transparent; color: var(--text2); }
 
 /* ── font settings sheet（设置面板的二级页）────────────────────
-   面板自身字号固定：本节所有 px 都不乘 --font-scale，免得选档时面板自己
-   跟着变大变小。只有预览正文 .fs-pv-body 随档位，各档右侧的 Aa 以该档
-   正文实际大小显示（.fs-opt[data-scale]），两者都是用来看效果的。 */
+   面板自身字号固定：本节的 px 都不乘 --font-scale，免得选档时面板自己
+   跟着变大变小。入口行 .si-row 是通用选项行 .sheet-item，只有标题随档位，
+   右侧读数 .si-value 仍固定；预览正文 .fs-pv-body 随档位，各档右侧的 Aa 以
+   该档正文实际大小显示（.fs-opt[data-scale]），两者都是用来看效果的。 */
 .sheet-item.si-row { display: flex; align-items: center; gap: 8px; }
 .si-label { flex: 1; min-width: 0; }
 .si-value {
@@ -1162,11 +1195,40 @@ details.reasoning[open] summary::before { content: '▾ '; }
 .dir-newform { display: flex; gap: 8px; margin-top: 6px; align-items: center; }
 .dir-newform input { flex: 1; min-width: 0; width: auto; }
 .dir-mk { flex: none; width: auto; padding: 0 18px; min-height: 40px; margin: 0; }
+/* 「使用此目录」钉在滚动区底部（.sheet-content 内 sticky）：目录多时不用滚完
+   就能确认。sticky 对齐的是滚动区的内容盒（不含内边距），bottom 取负值才贴到滚动区
+   底边，底下滚过的内容才不会从条下露出一条；负外边距抵消 .sheet-content 的左右与
+   底部内边距，让面板底色铺满，条内再补回同样的底部内边距与 safe-area，钉住与
+   滚到底时按钮到底边的距离一致。上边一条细线隔开底下滚过的内容。 */
+.dir-use {
+  position: sticky;
+  bottom: calc(-14px - env(safe-area-inset-bottom, 0px));
+  margin: 16px -14px calc(-14px - env(safe-area-inset-bottom, 0px));
+  padding: 10px 14px calc(14px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+.dir-use .cs-create { margin-top: 0; }
 .ws-empty-hint {
   padding: 8px 14px;
   font-size: 12px;
   font-style: italic;
   color: var(--text3);
+}
+/* 空工作区的「新建会话」是提示后面的安静入口，不是首屏的主按钮：文字链样式，
+   多个空工作区叠在一起也不抢眼；命中区仍按 44px。 */
+.ws-empty-cta {
+  display: block;
+  min-height: 44px;
+  margin: -8px 0 0 4px;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 
 /* question blocks */

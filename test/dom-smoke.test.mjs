@@ -222,7 +222,8 @@ test('list groups by workspace and hides archived, blank and subagent sessions',
     { name: 'Ungrouped', rows: 1 },
   ])
   assert.equal(app.document.querySelectorAll('.ws-empty-hint').length, 1)
-  assert.equal(app.document.querySelectorAll('.empty-cta').length, 1)
+  assert.equal(app.document.querySelectorAll('.ws-empty-cta').length, 1)
+  assert.equal(app.document.querySelectorAll('.ws-group .empty-cta').length, 0, 'an empty group carries a light link, not the first screen\'s primary button')
   assert.deepEqual(app.errors, [])
 })
 
@@ -1369,5 +1370,106 @@ test('session rows and workspace headers open their menu from the keyboard', asy
   head.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true }))
   await waitFor(() => app.document.querySelector('.sheet'))
   assert.match(app.document.querySelector('.sheet').textContent, /Rename workspace/)
+  assert.deepEqual(app.errors, [])
+})
+
+// ── 面板与输入区布局 ──────────────────────────────────────────────
+
+test('the model entry sits under the header title, not on a composer row of its own', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  // 骨架阶段：席位已在页头，没有模型信息时显示「选择模型」。
+  let seat = app.document.querySelector('.hd .hd-model')
+  assert.ok(seat, 'the model entry is part of the header')
+  assert.equal(seat.parentNode.className, 'hd-title')
+  assert.equal(seat.previousElementSibling.tagName, 'H1')
+  assert.equal(seat.textContent, 'Select model')
+  assert.equal(app.document.querySelector('.c-meta'), null)
+  assert.equal(app.document.querySelector('.c-model'), null)
+  // 命中区守护：席位必须横向铺满标题块整行——`.hd .hd-model` 规则块内不得有
+  // 收缩交叉轴的声明（此前 align-self: flex-start 让席位按内容宽收缩，短模型名
+  // 命中区不足 44px，标题一侧还有一条会打开模型面板的隐形热区）。
+  const hdModelBlock = cssSource.match(/\.hd \.hd-model\s*\{([^}]*)\}/)
+  assert.ok(hdModelBlock, 'the .hd .hd-model rule block is in the stylesheet')
+  assert.equal(hdModelBlock[1].includes('align-self'), false, 'the seat must not shrink to its content width')
+
+  // 快照重建整棵树后席位仍在页头，并落上快照里的模型名；输入区没有多出一行。
+  app.ws.emit('sf-s1', {
+    type: 'snapshot', header: { running: false }, cursor: 10, hasMore: false,
+    projections: { values: { modelSelection: { next: { provider: 'p', model: 'm1' } } } },
+    records: [],
+  })
+  await waitFor(() => app.document.querySelector('.c-input'))
+  seat = app.document.querySelector('.hd .hd-model')
+  assert.equal(seat.textContent, 'm1')
+  assert.equal(app.document.querySelector('.c-meta'), null)
+  assert.equal(app.document.querySelector('.c-model'), null)
+  assert.equal(app.document.querySelector('.composer').children.length, 3, 'queue chip, attach row, input row — nothing else')
+
+  seat.click()
+  await waitFor(() => app.document.querySelector('.sheet'))
+  assert.equal(app.document.querySelector('.sheet').getAttribute('aria-label'), 'Select model')
+  assert.deepEqual(app.errors, [])
+})
+
+test('the empty-workspace action is a light link that opens the session sheet for that workspace', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  const group = [...app.document.querySelectorAll('.ws-group')]
+    .find((node) => node.querySelector('.ws-name').textContent === 'Empty')
+  const cta = group.querySelector('.ws-empty-cta')
+  assert.ok(cta, 'the empty group carries the light link')
+  assert.equal(cta.textContent, 'New session')
+  assert.equal(cta.classList.contains('btn-primary'), false, 'not a primary button')
+  assert.equal(cta.classList.contains('empty-cta'), false, 'the first screen keeps its own CTA class')
+  assert.ok(group.querySelector('.ws-empty-hint').compareDocumentPosition(cta) & app.window.Node.DOCUMENT_POSITION_FOLLOWING, 'the link follows the hint')
+
+  cta.click()
+  await waitFor(() => app.document.querySelector('.sheet .cs-ws.active'))
+  assert.match(app.document.querySelector('.sheet .cs-ws.active').textContent, /Empty/)
+  assert.equal(app.document.querySelector('.sheet .cs-ws-new'), null, 'no workspace-creation entry from here')
+  assert.deepEqual(app.errors, [])
+})
+
+test('the folder picker keeps its confirm button at the bottom of the scrolling area, bound to the current folder', async (t) => {
+  const NESTED = {
+    path: '/home/ubuntu/proj',
+    crumbs: [{ name: 'home', path: '/home' }, { name: 'ubuntu', path: '/home/ubuntu' }, { name: 'proj', path: '/home/ubuntu/proj' }],
+    entries: [],
+    truncated: false,
+  }
+  const app = createApp({ rpc: {
+    '/api/directoryPicker/list': (body) => (body && body.payload && body.payload.args && body.payload.args.path ? NESTED : DIR_LIST),
+    '/api/workspace/create': (body) => ({ workspace: { workspaceId: 'w9', path: body.payload.args.request.path } }),
+    '/api/session/create': () => ({ sessionId: 's9' }),
+  } })
+  t.after(() => app.dom.window.close())
+  await openNewSheet(app)
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('New workspace')).click()
+  await waitFor(() => app.document.querySelector('.sheet .dir-row'))
+  // 「使用此目录」包在钉底的条里，条是滚动内容的最后一项。
+  let bar = app.document.querySelector('.sheet .dir-use')
+  assert.ok(bar, 'the confirm button has its own sticky bar')
+  assert.equal(bar.parentNode.className, 'sheet-content')
+  assert.equal(bar.parentNode.lastElementChild, bar)
+  assert.equal(bar.children.length, 1)
+  assert.ok(bar.querySelector('.btn-primary.cs-create'), 'the bar carries the confirm button')
+  assert.equal(app.document.querySelectorAll('.sheet .cs-create').length, 1)
+
+  // 进入子目录后整块重绘：条还在，按钮指向当前目录。
+  ;[...app.document.querySelectorAll('.sheet .dir-row')].find((b) => b.textContent.includes('proj')).click()
+  await waitFor(() => app.document.querySelector('.sheet .dir-path') && app.document.querySelector('.sheet .dir-path').textContent === '/home/ubuntu/proj')
+  bar = app.document.querySelector('.sheet .dir-use')
+  assert.ok(bar, 'the bar survives the re-render (rebuilt with the listing)')
+  assert.equal(app.document.querySelector('.sheet .sheet-content').lastElementChild, bar)
+  bar.querySelector('.cs-create').click()
+  await waitFor(() => app.document.querySelector('.sheet .cs-ws.active'))
+  assert.match(app.document.querySelector('.sheet .cs-ws.active').textContent, /proj/)
+  ;[...app.document.querySelectorAll('.sheet .cs-create')].find((b) => b.textContent.includes('Create workspace and session')).click()
+  await waitFor(() => createCalls(app).length === 1)
+  assert.equal(createCalls(app)[0].body.payload.args.request.path, '/home/ubuntu/proj')
   assert.deepEqual(app.errors, [])
 })

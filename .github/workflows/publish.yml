@@ -38,6 +38,12 @@ jobs:
 
       - run: npm ci
 
+      - name: 依赖漏洞扫描
+        run: npm audit --audit-level=low
+
+      - name: 发布包清单
+        run: npm pack --dry-run
+
       - name: 类型检查
         run: npm run typecheck
 

@@ -157,7 +157,9 @@ dsh-web-mobile-pmsfh/
 │  ├─ app.js / app.css
 │  └─ vendor/         markdown-it and CJK punctuation patch
 ├─ test/              automated tests (node:test)
-├─ tools/e2e/         pre-release smoke script, not run in CI
+├─ tools/
+│  ├─ browser-smoke.mjs  credential-free browser smoke (CI)
+│  └─ e2e/            pre-release smoke against a real DSH instance, not run in CI
 ├─ .github/           CI checks
 ├─ cordis.patch.yml   plugin mount configuration
 ├─ types.d.ts         protocol and data shapes
@@ -331,8 +333,10 @@ DSH_HOME=~/.dsh-test dsh --profile web --no-open --port 3099
 
 - No build chain: the repository is the runtime artifact; changes land after a
   dsh-web restart (page files are read from disk per request)
-- Checks: `npm run typecheck` (`tsc --noEmit`; `@ts-check` applies per file)
-  and `npm test` (syntax, CSS, locale keys, asset references and host routes)
+- Checks: `npm run typecheck` (`tsc --noEmit`; `@ts-check` applies per file),
+  `npm test` (syntax, CSS, i18n keys, asset references and host routes), and
+  `npm run smoke:browser` (credential-free browser smoke across 320/390 in
+  light and dark, attachment sheet and approval primary-button contrast).
 - Debug hooks: the page exposes `__dshwm.dispatch()`, which injects synthetic
   mux frames to rehearse approval and question cards; `__frames` records the
   most recent 200 received frame types, and `__dshwm.pending()` returns the

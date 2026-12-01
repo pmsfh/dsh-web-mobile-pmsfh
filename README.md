@@ -102,7 +102,9 @@ dsh-web-mobile-pmsfh/
 │  ├─ app.js / app.css
 │  └─ vendor/         markdown-it 与 CJK 标点兼容补丁
 ├─ test/              自动化测试（node:test）
-├─ tools/e2e/         发布前真实冒烟脚本，不进 CI
+├─ tools/
+│  ├─ browser-smoke.mjs  无凭证浏览器冒烟（CI）
+│  └─ e2e/            发布前真实冒烟脚本，不进 CI
 ├─ .github/           CI 检查
 ├─ cordis.patch.yml   插件挂载配置
 ├─ types.d.ts         协议与数据形状定义
@@ -237,7 +239,9 @@ DSH_HOME=~/.dsh-test dsh --profile web --no-open --port 3099
 ```
 
 - 无构建链：仓库即运行产物，改动落盘后重启 dsh-web 即生效（页面文件每次请求都从磁盘读）
-- 检查：`npm run typecheck`（`tsc --noEmit`，`@ts-check` 逐文件生效）与 `npm test`（语法、CSS、词条、资源引用与宿主路由）
+- 检查：`npm run typecheck`（`tsc --noEmit`，`@ts-check` 逐文件生效）、
+  `npm test`（语法、CSS、词条、资源引用与宿主路由）与
+  `npm run smoke:browser`（无凭证浏览器冒烟，覆盖 320/390 浅暗、附件面板与审批主按钮对比度）
 - 调试钩子：页面暴露 `__dshwm.dispatch()`，可向 mux 注入合成帧，用于演练审批与问答弹窗；`__frames` 记录收到的帧类型序列（仅保留最近 200 条），`__dshwm.pending()` 返回当前待处理条目
 - 软键盘适配：`#app` 以 visualViewport 高度为准钉高，配合
   `interactive-widget=resizes-content` meta，保证输入框骑在键盘上方

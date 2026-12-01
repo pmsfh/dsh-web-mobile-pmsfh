@@ -37,3 +37,26 @@ jobs:
 
       - name: 测试
         run: npm run test:cov
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: 确保 Chromium（系统没有 Chrome 时）
+        run: |
+          if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1; then
+            npx playwright-core install --with-deps chromium
+          fi
+
+      # ubuntu-latest 自带 Google Chrome；脚本找不到浏览器时会以退出码 2 报错。
+      - name: 浏览器冒烟
+        run: npm run smoke:browser

@@ -54,6 +54,7 @@
     "test:cov": "npm run test:cov:core && npm run test:cov:app",
     "test:cov:core": "node --experimental-test-coverage --test-coverage-include=\"lib/**/*.js\" --test-coverage-include=\"client/**/*.js\" --test-coverage-lines=96 --test-coverage-branches=86 --test-coverage-functions=92 --test",
     "test:cov:app": "node --experimental-test-coverage --test-coverage-include=\"mobile/app.js\" --test-coverage-lines=68 --test-coverage-branches=60 --test-coverage-functions=66 --test test/dom-smoke.test.mjs",
+    "smoke:browser": "node tools/browser-smoke.mjs",
     "e2e:smoke": "node tools/e2e/release-smoke.mjs"
   },
   "devDependencies": {

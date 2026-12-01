@@ -92,7 +92,7 @@ async function openChat(page) {
 }
 
 async function checkModelSheet(page) {
-  await page.locator('.c-model').click()
+  await page.locator('.hd-model').click()
   await page.waitForSelector('.sheet', { timeout: 10000 })
   await page.waitForFunction(() => {
     const empty = document.querySelector('.sheet-empty')

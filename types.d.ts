@@ -262,6 +262,10 @@ export interface ChatState {
   stick: boolean
   ignoreScrollUntil: number
   jump: HTMLElement
+  /** S10: 「正在思考…」占位行；由 refreshThinking() 创建与回收。 */
+  thinking: HTMLElement | null
+  /** S10: 本回合是否已有助手消息——真人消息/turn/start 归零，助手字节置位。 */
+  sawAssistantThisTurn: boolean
   olderBtn: HTMLElement
   loadingOlder?: boolean
   maxSeq: number

@@ -81,7 +81,7 @@
     empty: '还没有会话',
     emptyCta: '新建会话',
     retry: '重试',
-    chatEmpty: '发消息开始对话\n📎 可以传文件给智能体',
+    chatEmpty: '发消息开始对话\n可以传文件给智能体',
     loadFail: '加载失败，点右上角刷新重试',
     desktop: '进入桌面版',
     connOn: '已连接',
@@ -228,7 +228,7 @@
     empty: 'No sessions yet',
     emptyCta: 'New session',
     retry: 'Retry',
-    chatEmpty: 'Send a message to start\n📎 attaches a file for the agent',
+    chatEmpty: 'Send a message to start\nattach a file for the agent',
     loadFail: 'Load failed — tap refresh to retry',
     desktop: 'Open desktop version',
     connOn: 'Connected',
@@ -1110,6 +1110,8 @@
     var nav = el('div', 'sheet-nav')
     var back = el('button', 'sheet-back', '‹ ' + T.settings)
     back.setAttribute('type', 'button')
+    // S16: 字形 ‹ 是装饰前缀，aria-label 让读屏只播报「设置」。
+    back.setAttribute('aria-label', T.settings)
     back.addEventListener('click', function () { renderSettingsSheet(sheet) })
     nav.appendChild(back)
     nav.appendChild(el('div', 'sheet-nav-title', T.fontSetting))
@@ -1274,6 +1276,9 @@
     svg.setAttribute('stroke-width', '2')
     svg.setAttribute('stroke-linecap', 'round')
     svg.setAttribute('stroke-linejoin', 'round')
+    // 全仓 13 处图标都是装饰性墨迹，语义由相邻文字/aria-label 承载——
+    // 工厂统一挂 aria-hidden，读屏不再逐个念出图形本身。
+    svg.setAttribute('aria-hidden', 'true')
     svg.style.display = 'block'
     build(svg)
     return svg
@@ -1298,6 +1303,86 @@
       svgPath(svg, 'M4 12h16')
       svgPath(svg, 'M12 4v16')
     })
+  }
+
+  // S4: emoji 在 iOS / Android / 桌面字形各异且带彩色，与单色 UI 格格不入；
+  // 余下的 emoji 点位全部换成与页头同款的 24 viewBox、2px 描边线性图标。
+  function paperclipIcon() {
+    return svgIcon(function (svg) {
+      svgPath(svg, 'M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48')
+    })
+  }
+  function chatIcon() {
+    return svgIcon(function (svg) {
+      svgPath(svg, 'M7.9 20A9 9 0 1 0 4 16.1L2 22Z')
+    })
+  }
+  function archiveIcon() {
+    return svgIcon(function (svg) {
+      svgPath(svg, 'M3 3h18a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z')
+      svgPath(svg, 'M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8')
+      svgPath(svg, 'M10 12h4')
+    })
+  }
+  function pencilIcon() {
+    return svgIcon(function (svg) {
+      svgPath(svg, 'M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z')
+    })
+  }
+  function trashIcon() {
+    return svgIcon(function (svg) {
+      svgPath(svg, 'M3 6h18')
+      svgPath(svg, 'M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6')
+      svgPath(svg, 'M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2')
+      svgPath(svg, 'M10 11v6')
+      svgPath(svg, 'M14 11v6')
+    })
+  }
+  function folderIcon() {
+    return svgIcon(function (svg) {
+      svgPath(svg, 'M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z')
+    })
+  }
+  function folderPlusIcon() {
+    return svgIcon(function (svg) {
+      svgPath(svg, 'M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z')
+      svgPath(svg, 'M12 10v6')
+      svgPath(svg, 'M9 13h6')
+    })
+  }
+  function uploadIcon() {
+    return svgIcon(function (svg) {
+      svgPath(svg, 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4')
+      svgPath(svg, 'm17 8-5-5-5 5')
+      svgPath(svg, 'M12 3v12')
+    })
+  }
+  function downloadIcon() {
+    return svgIcon(function (svg) {
+      svgPath(svg, 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4')
+      svgPath(svg, 'm7 10 5 5 5-5')
+      svgPath(svg, 'M12 15V3')
+    })
+  }
+  function alertIcon() {
+    return svgIcon(function (svg) {
+      svgPath(svg, 'm21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3')
+      svgPath(svg, 'M12 9v4')
+      svgPath(svg, 'M12 17h.01')
+    })
+  }
+  function arrowUpIcon() {
+    return svgIcon(function (svg) {
+      svgPath(svg, 'M12 19V5')
+      svgPath(svg, 'm5 12 7-7 7 7')
+    })
+  }
+  /** @param {string} cls @param {any} icon @param {string} text @returns {any} 面板选项行：前置图标 + 文字 */
+  function iconItem(cls, icon, text) {
+    var b = el('button', cls + ' with-ico')
+    b.appendChild(icon)
+    b.appendChild(document.createTextNode(' ' + text))
+    return b
   }
 
   // ── list view ───────────────────────────────────────────────
@@ -1423,7 +1508,9 @@
 
     if (rows.length === 0 && state.workspaces.length === 0) {
       var em = el('div', 'empty')
-      em.appendChild(el('div', 'big', '💬'))
+      var big = el('div', 'big')
+      big.appendChild(chatIcon())
+      em.appendChild(big)
       em.appendChild(el('div', null, T.empty))
       // B1: the first screen should offer the primary action, not just point
       // at the header's ＋ — mirror it with a real button.
@@ -1463,6 +1550,7 @@
           // chevron + name; while folded it also shows the session count.
           var head = el('button', 'ws-head')
           var chev = el('span', 'ws-chev' + (folded ? ' fold' : ''), '›')
+          chev.setAttribute('aria-hidden', 'true')
           head.appendChild(chev)
           head.appendChild(el('span', 'ws-name', g.name))
           if (folded) head.appendChild(el('span', 'ws-count', String(g.items.length)))
@@ -1508,7 +1596,12 @@
               var meta = relTime(s.updatedAt) + (s.running ? ' · ' + T.running : '')
               body.appendChild(el('div', 'm', meta))
               row.appendChild(body)
-              row.appendChild(el('span', 'go', '›'))
+              var go = el('span', 'go', '›')
+              go.setAttribute('aria-hidden', 'true')
+              row.appendChild(go)
+              // S16: 可见文本里标题与时间是「Alpha刚刚」粘连的，读屏按可访问
+              // 名称播报：标题、分隔、时间（与运行中缀）逐段断开。
+              row.setAttribute('aria-label', sessionTitle(s) + (zh ? '，' : ', ') + meta)
               row.addEventListener('click', function () {
                 if (rowLp.wasFired()) return // long-press already acted
                 location.hash = '#/s/' + encodeURIComponent(s.sessionId)
@@ -1547,7 +1640,7 @@
       // the actual session title stays as a secondary line for confirmation.
       sheet.appendChild(el('div', 'sheet-title', T.sessionActions))
       sheet.appendChild(el('div', 'ws-sub', sessionTitle(s)))
-      var ar = el('button', 'sheet-item', '📥 ' + T.archive)
+      var ar = iconItem('sheet-item', archiveIcon(), T.archive)
       ar.addEventListener('click', function () {
         closeSheet()
         rpc('workspace.archiveSession', { sessionId: s.sessionId }).then(function (v) {
@@ -1571,11 +1664,11 @@
       sheet.appendChild(el('div', 'sheet-title', ws.title || baseName(ws.path)))
       sheet.appendChild(el('div', 'ws-sub', ws.path))
 
-      var rn = el('button', 'sheet-item', '✏️ ' + T.wsRename)
+      var rn = iconItem('sheet-item', pencilIcon(), T.wsRename)
       rn.addEventListener('click', function () { renderRename(sheet, ws) })
       sheet.appendChild(rn)
 
-      var del = el('button', 'sheet-item danger', '🗑 ' + T.wsDelete)
+      var del = iconItem('sheet-item danger', trashIcon(), T.wsDelete)
       del.addEventListener('click', function () {
         closeSheet()
         confirmDialog(T.wsDelete, T.wsDeleteDesc.replace('{name}', ws.title || baseName(ws.path)), T.wsDelete, function () {
@@ -1894,7 +1987,7 @@
 
         if (v.crumbs.length > 1) {
           var parent = v.crumbs[v.crumbs.length - 2]
-          var up = el('button', 'sheet-item dir-row', '⬆ ' + (parent.name || '/'))
+          var up = iconItem('sheet-item dir-row', arrowUpIcon(), parent.name || '/')
           up.addEventListener('click', function () { loadDir(parent.path) })
           sheet.appendChild(up)
         }
@@ -1904,7 +1997,7 @@
           (function (e) {
             if (e.hidden) return // dot-led dirs stay out by default (official default)
             count++
-            var row = el('button', 'sheet-item dir-row', '📁 ' + e.name)
+            var row = iconItem('sheet-item dir-row', folderIcon(), e.name)
             row.addEventListener('click', function () { loadDir(e.path) })
             sheet.appendChild(row)
           })(v.entries[i])
@@ -1913,7 +2006,7 @@
         if (v.truncated) sheet.appendChild(el('div', 'cs-note', T.dirTruncated))
 
         // New child folder: inline name form, created via host.createDirectory.
-        var nfBtn = el('button', 'sheet-item dir-row', '➕ ' + T.dirNewFolder)
+        var nfBtn = iconItem('sheet-item dir-row', folderPlusIcon(), T.dirNewFolder)
         /** @type {any} inline new-folder form element */
         var nfForm = null
         nfBtn.addEventListener('click', function () {
@@ -2125,6 +2218,10 @@
     chat.box.appendChild(node)
     st = { node: node, body: body, texts: Object.create(null), reasoning: Object.create(null), reasonEl: null, raf: 0 }
     chat.steps[key] = st
+    // S10: 首个助手字节落地——assistant/chunk 与 assistant/message 都
+    // 汇聚到这一步，置位后占位即可回收（live 与历史重放同路）。
+    chat.sawAssistantThisTurn = true
+    refreshThinking()
     return st
   }
 
@@ -2252,6 +2349,7 @@
     var node = el('div', 'tcard')
     var head = el('button', 'tc-head')
     var ico = el('span', 'tc-ico', '⚙')
+    ico.setAttribute('aria-hidden', 'true')
     var nm = el('span', 'tc-name', '')
     var sum = el('span', 'tc-sum', '')
     var stEl = el('span', 'tc-st', '…')
@@ -2328,6 +2426,9 @@
         // internals and breaks the user/assistant visual split.
         var kind = d.source && d.source.kind
         if (kind && kind !== 'user') break
+        // S10: 历史里没有 turn/* 标记也能对上——真人消息即新回合，
+        // 重置本回合标志，后续回合占位才能再次出现。
+        chat.sawAssistantThisTurn = false
         var ut = textOfBlocks(d.content)
         if (ut) {
           var en = chat.box.querySelector('.empty-note')
@@ -2396,6 +2497,8 @@
       }
       case 'turn/start': {
         chat.running = true
+        // S10: 新回合从零起算——上一回合的助手消息不再压制占位。
+        chat.sawAssistantThisTurn = false
         paintComposer()
         break
       }
@@ -2434,6 +2537,9 @@
     chat.steps = Object.create(null)
     chat.cards = Object.create(null)
     chat.lastAnchor = null
+    // S10: 整树重建后按事件重放还原本回合标志——起算前先清零，
+    // 历史（含压缩页）里的真人消息与助手输出会各自落位。
+    chat.sawAssistantThisTurn = false
     chat.maxSeq = chat.cursor || 0
     if (chat.hasMore) {
       var older = el('button', 'older', T.loadOlder)
@@ -2447,6 +2553,7 @@
       foldEvent(chat.events[i])
     }
     renderHistoricalSteps()
+    refreshThinking()
     scrollBottom(chat.box)
   }
 
@@ -2467,6 +2574,7 @@
       lastAnchor: null,
       projections: null, running: !!(s && s.running),
       stick: true, ignoreScrollUntil: 0, jump: null,
+      thinking: null, sawAssistantThisTurn: false,
       app: app, s: s,
       input: null, sendBtn: null, attachRow: null, queueChip: null, queueCount: 0,
       modelBtn: hd.querySelector('.hd-model'),
@@ -2781,6 +2889,35 @@
   // ── composer ────────────────────────────────────────────────
   // chat.composer fields live on the chat object: input, sendBtn, queueChip,
   // modelBtn, queueCount, running.
+  // S10: turn/start 到首个助手字节之间，界面过去唯一的动静是发送钮变 ■，
+  // 看起来像没反应。running 且本回合还没有任何助手消息时显示一行「思考中…」
+  // 三点占位（文案复用思考折叠的 thinkingLive 词条；reduced-motion 下静态），
+  // 助手消息落地或回合结束即回收。判据是 sawAssistantThisTurn 标志而非
+  // DOM——按「整个会话」查历史会在第二回合起恒假，占位就再也出不来；
+  // 标志随真人消息/turn/start 归零、随助手字节置位，重放路径同路复原。
+  function refreshThinking() {
+    if (!chat || !chat.box) return
+    var want = !!chat.running && !chat.sawAssistantThisTurn
+    if (want) {
+      if (!chat.thinking || !chat.thinking.isConnected) {
+        var thinkRow = el('div', 'thinking')
+        thinkRow.setAttribute('role', 'status')
+        var dots = el('span', 'dots')
+        dots.setAttribute('aria-hidden', 'true')
+        dots.appendChild(el('i'))
+        dots.appendChild(el('i'))
+        dots.appendChild(el('i'))
+        thinkRow.appendChild(dots)
+        thinkRow.appendChild(el('span', 'thinking-text', T.thinkingLive))
+        chat.box.appendChild(thinkRow)
+        chat.thinking = thinkRow
+        maybeScroll(chat.box)
+      }
+    } else if (chat.thinking) {
+      if (chat.thinking.isConnected) chat.thinking.remove()
+      chat.thinking = null
+    }
+  }
   function paintComposer() {
     if (!chat || !chat.sendBtn) return
     var hasText = chat.input && chat.input.value.trim().length > 0
@@ -2800,6 +2937,7 @@
       chat.queueChip.hidden = !chat.queueCount
       if (chat.queueCount) chat.queueChip.textContent = chat.queueCount + T.queued
     }
+    refreshThinking()
   }
 
   // 输入框随内容长高；重建（重连快照）恢复草稿时也要走同一条路径。
@@ -2821,7 +2959,8 @@
     wrap.appendChild(attachRow)
 
     var row = el('div', 'c-row')
-    var attachBtn = el('button', 'c-attach', '📎')
+    var attachBtn = el('button', 'c-attach')
+    attachBtn.appendChild(paperclipIcon())
     attachBtn.setAttribute('aria-label', T.attach)
     attachBtn.addEventListener('click', function () { openAttachSheet(sessionId) })
 
@@ -2974,10 +3113,10 @@
       // 占位 chip 按 sessionId 单键存放，一次只传一个：上传期间把「上传」
       // 入口置灰，否则后传的会盖住先传的占位，快文件完成再把慢文件的反馈清掉。
       var busy = !!state.uploads[sessionId]
-      var up = el('button', 'sheet-item', '⇪ ' + (busy ? T.uploading : T.upload))
+      var up = iconItem('sheet-item', uploadIcon(), busy ? T.uploading : T.upload)
       up.disabled = busy
       up.addEventListener('click', function () { closeSheet(); pickAndUpload(sessionId) })
-      var down = el('button', 'sheet-item', '⇩ ' + T.download)
+      var down = iconItem('sheet-item', downloadIcon(), T.download)
       down.addEventListener('click', function () { closeSheet(); openDownloadSheet(sessionId) })
       sheet.appendChild(up)
       sheet.appendChild(down)
@@ -3331,7 +3470,9 @@
   function renderModelError(sheet, sessionId, err) {
     sheet.textContent = ''
     var box = el('div', 'sheet-empty model-err')
-    box.appendChild(el('div', 'model-err-ico', '⚠️'))
+    var errIco = el('div', 'model-err-ico')
+    errIco.appendChild(alertIcon())
+    box.appendChild(errIco)
     box.appendChild(el('div', 'model-err-text', T.modelFail))
     var cause = err && err.message ? err.message : ''
     if (cause && cause !== 'rpc error') box.appendChild(el('div', 'model-err-cause', cause))

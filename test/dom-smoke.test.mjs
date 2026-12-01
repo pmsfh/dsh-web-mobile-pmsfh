@@ -692,6 +692,133 @@ test('long press opens the session action sheet', async (t) => {
   assert.deepEqual(app.errors, [])
 })
 
+test('icon buttons and sheet items carry inline SVG glyphs instead of emoji text', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+
+  // 列表页先长按会话行：归档项带 SVG 图标。
+  const row = [...app.document.querySelectorAll('.srow')]
+    .find((node) => node.querySelector('.t').textContent === 'Alpha')
+  const touch = new app.window.Event('touchstart', { bubbles: true })
+  Object.defineProperty(touch, 'touches', { value: [{ clientX: 10, clientY: 10 }] })
+  row.dispatchEvent(touch)
+  await sleep(560)
+  await waitFor(() => app.document.querySelector('.sheet-title'))
+  const archive = [...app.document.querySelectorAll('.sheet .sheet-item')]
+    .find((node) => node.textContent.includes('Archive this session'))
+  assert.ok(archive)
+  assert.ok(archive.querySelector('svg'))
+  // 工厂统一挂 aria-hidden：装饰性图标不进读屏树。
+  assert.equal(archive.querySelector('svg').getAttribute('aria-hidden'), 'true')
+  app.document.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await waitFor(() => !app.document.querySelector('.sheet'))
+
+  // 进会话：附件按钮是回形针 SVG，附件面板两行同样。
+  await openChat(app)
+  const now = Date.now()
+  emitSnapshot(app, [
+    { event: { seq: 1, type: 'tool/call', time: now, data: { callId: 'c1', name: 'terminal_send', arguments: JSON.stringify({ text: 'echo hi' }) } } },
+  ])
+  await waitFor(() => app.document.querySelector('.tcard'))
+
+  const attach = app.document.querySelector('.c-attach')
+  assert.ok(attach.querySelector('svg'))
+  assert.equal(attach.querySelector('svg').getAttribute('aria-hidden'), 'true')
+  attach.click()
+  await waitFor(() => app.document.querySelector('.sheet'))
+  const items = [...app.document.querySelectorAll('.sheet .sheet-item')]
+  assert.equal(items.length, 2)
+  for (const item of items) {
+    assert.ok(item.querySelector('svg'), `missing svg: ${item.textContent}`)
+    assert.equal(item.querySelector('svg').getAttribute('aria-hidden'), 'true')
+    assert.ok(!/[📎⇪⇩]/.test(item.textContent))
+  }
+  assert.deepEqual(app.errors, [])
+})
+
+test('session rows expose an accessible name joining title and time', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+
+  const row = [...app.document.querySelectorAll('.srow')]
+    .find((node) => node.querySelector('.t').textContent === 'Alpha')
+  const label = row.getAttribute('aria-label') || ''
+  assert.ok(label.startsWith('Alpha,'))
+  assert.ok(label.includes('ago'))
+  assert.ok(label.includes('running'))
+  // 装饰字形不进读屏树。
+  assert.equal(row.querySelector('.go').getAttribute('aria-hidden'), 'true')
+  assert.equal(app.document.querySelector('.ws-chev').getAttribute('aria-hidden'), 'true')
+  assert.deepEqual(app.errors, [])
+})
+
+test('a running turn with no assistant output shows a thinking placeholder', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await openChatWithCard(app)
+
+  // 会话事件走 session/event 分发（turn/* 不是 waterfall 帧）。
+  const dispatchEvent = (seq, type, data) => app.window.__dshwm.dispatch(
+    'session/event',
+    { sessionId: 's1', event: { seq, type, time: Date.now(), data } },
+  )
+  dispatchEvent(20, 'turn/start', {})
+  await waitFor(() => app.document.querySelector('.thinking'))
+  assert.equal(app.document.querySelector('.thinking .thinking-text').textContent, 'Thinking…')
+  assert.equal(app.document.querySelectorAll('.thinking .dots i').length, 3)
+  // 读屏能听到「思考中」——占位行本身是 status 区。
+  assert.equal(app.document.querySelector('.thinking').getAttribute('role'), 'status')
+
+  dispatchEvent(21, 'assistant/chunk', { turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: 'hello' } })
+  await waitFor(() => !app.document.querySelector('.thinking'))
+  assert.ok(app.document.querySelector('.msg.assistant'))
+
+  // 回合结束后不重现。
+  dispatchEvent(22, 'turn/end', {})
+  await sleep(30)
+  assert.equal(app.document.querySelector('.thinking'), null)
+  assert.deepEqual(app.errors, [])
+})
+
+test('a follow-up turn in a session with assistant history shows the placeholder again', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+
+  // 首回合的助手消息在历史里——第二回合的占位不能被它压制。
+  const now = Date.now()
+  emitSnapshot(app, [
+    { event: { seq: 1, type: 'user/message', time: now, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'hi' }] } } },
+    { event: { seq: 2, type: 'assistant/chunk', time: now, data: { turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: 'answer' } } } },
+    { event: { seq: 3, type: 'assistant/message', time: now, data: { turn: 1, step: 1, message: { content: [{ type: 'text', text: 'answer' }] } } } },
+  ])
+  await waitFor(() => app.document.querySelectorAll('.msg.assistant').length >= 1)
+  assert.equal(app.document.querySelector('.thinking'), null, 'idle history carries no placeholder')
+
+  // 后续回合：真人消息 + turn/start。
+  const dispatchEvent = (seq, type, data) => app.window.__dshwm.dispatch(
+    'session/event',
+    { sessionId: 's1', event: { seq, type, time: Date.now(), data } },
+  )
+  dispatchEvent(20, 'user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: 'again' }] })
+  dispatchEvent(21, 'turn/start', {})
+  await waitFor(() => app.document.querySelector('.thinking'))
+  assert.equal(app.document.querySelector('.thinking').getAttribute('role'), 'status')
+
+  // 新回合的助手字节落地即回收；历史里的旧助手泡仍在。
+  dispatchEvent(22, 'assistant/chunk', { turn: 2, step: 1, chunk: { type: 'text-delta', index: 0, text: 'second' } })
+  await waitFor(() => !app.document.querySelector('.thinking'))
+  assert.ok(app.document.querySelectorAll('.msg.assistant').length >= 2)
+
+  dispatchEvent(23, 'turn/end', {})
+  await sleep(30)
+  assert.equal(app.document.querySelector('.thinking'), null)
+  assert.deepEqual(app.errors, [])
+})
+
 test('markdown keeps raw HTML, javascript: and data: links inert', async (t) => {
   const app = createApp()
   t.after(() => app.dom.window.close())

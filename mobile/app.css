@@ -355,6 +355,8 @@ html, body {
   line-height: 1.15;
   margin-bottom: 8px;
 }
+/* S4: 空态大图标从 emoji 换成线性 SVG，尺寸与原 emoji 观感对齐。 */
+.empty .big svg { width: 44px; height: 44px; margin: 0 auto; }
 /* B1: the empty state carries the primary action itself */
 .empty-cta {
   display: block;
@@ -372,6 +374,7 @@ html, body {
 /* B3: model sheet error — cause line + retry, not a text dead-end */
 .model-err { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 18px 0; }
 .model-err-ico { font-size: 28px; }
+.model-err-ico svg { width: 28px; height: 28px; }
 .model-err-text { color: var(--text2); font-size: 15px; }
 .model-err-cause {
   color: var(--text2);
@@ -631,6 +634,33 @@ details.reasoning[open] summary::before { content: '▾ '; }
   white-space: pre-line;
   line-height: 1.8;
 }
+/* S10: 运行中且还没有任何助手输出时的一行占位。三点按节奏起伏，
+   prefers-reduced-motion 下退化为静态半透明；助手消息落地即整行移除。 */
+.thinking {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px 6px;
+  color: var(--text3);
+  font-size: 14px;
+}
+.thinking .dots { display: flex; gap: 4px; }
+.thinking .dots i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: thinking-dot 1.2s ease-in-out infinite;
+}
+.thinking .dots i:nth-child(2) { animation-delay: 0.15s; }
+.thinking .dots i:nth-child(3) { animation-delay: 0.3s; }
+@keyframes thinking-dot {
+  0%, 60%, 100% { opacity: 0.25; }
+  30% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .thinking .dots i { animation: none; opacity: 0.55; }
+}
 
 /* ── composer (phase 3) ─────────────────────────────────────── */
 .composer {
@@ -700,10 +730,13 @@ details.reasoning[open] summary::before { content: '▾ '; }
   border: 0;
   border-radius: 50%;
   background: transparent;
-  font-size: 20px;
   color: var(--text2);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  /* S4: 内容从 emoji 字形换成 SVG 后靠 flex 居中。 */
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 .c-attach:active { background: var(--accent-weak); }
 .c-input {
@@ -904,6 +937,9 @@ details.reasoning[open] summary::before { content: '▾ '; }
    右侧读数 .si-value 仍固定；预览正文 .fs-pv-body 随档位，各档右侧的 Aa 以
    该档正文实际大小显示（.fs-opt[data-scale]），两者都是用来看效果的。 */
 .sheet-item.si-row { display: flex; align-items: center; gap: 8px; }
+/* S4: 带前置图标的选项行（归档、重命名、目录、上传、下载）。 */
+.sheet-item.with-ico { display: flex; align-items: center; gap: 8px; }
+.sheet-item.with-ico svg { flex: none; }
 .si-label { flex: 1; min-width: 0; }
 .si-value {
   flex: none;

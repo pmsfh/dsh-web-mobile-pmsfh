@@ -13,6 +13,9 @@
   --accent-weak: rgba(37, 99, 235, 0.1);
   /* 选中态文字：accent 压在 --accent-weak 底色上不到 4.5:1，叠底色的文字用这一档 */
   --accent-text: #1d4ed8;
+  /* 实心主按钮底色：暗色 --accent 提亮给文字/边框用，配白字只有 3.2:1；
+     实心底单独取一档，浅色同 accent，暗色用深蓝保证白字 ≥4.5:1。 */
+  --accent-fill: #2563eb;
   --danger: #dc2626;
   /* 文字级绿色：工具卡的 ✓ 与连接点共用。完成态工具卡带 0.85 透明度，
      浅色取值按混合到页面底之后的真实渲染仍满足 4.5:1 定（contrast.test
@@ -46,6 +49,7 @@
     --accent: #5b8def;
     --accent-weak: rgba(91, 141, 239, 0.18);
     --accent-text: #7da3f4;
+    --accent-fill: #2f5cb8;
     --ok: #4ade80;
     --warn: #fbbf24;
     --danger: #f87171;
@@ -725,7 +729,7 @@ details.reasoning[open] summary::before { content: '▾ '; }
   height: 40px;
   border: 0;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--accent-fill);
   color: #fff;
   font-size: 18px;
   cursor: pointer;
@@ -890,7 +894,7 @@ details.reasoning[open] summary::before { content: '▾ '; }
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
-.btn-primary { border: 0; background: var(--accent); color: #fff; }
+.btn-primary { border: 0; background: var(--accent-fill); color: #fff; }
 .btn-primary:disabled { background: var(--border); color: var(--text3); }
 .btn-ghost { border: 1px solid var(--border); background: transparent; color: var(--text2); }
 

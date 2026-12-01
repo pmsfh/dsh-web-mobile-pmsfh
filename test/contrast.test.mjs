@@ -46,6 +46,7 @@ function pairsOf(block) {
     ['--ok @0.85 over --bg vs --surface @0.85 over --bg (done card ✓, rendered)', { rgb: over(faded('--ok'), c('--bg')), alpha: 1 }, over(faded('--surface'), c('--bg'))],
     ['--accent-text on --accent-weak over --surface (selected chips)', c('--accent-text'), over(c('--accent-weak'), c('--surface'))],
     ['--text3 on --bg (placeholder on the input)', c('--text3'), c('--bg').rgb],
+    ['white on --accent-fill (filled primary buttons)', { rgb: [255, 255, 255], alpha: 1 }, c('--accent-fill').rgb],
   ]
 }
 
@@ -54,7 +55,7 @@ for (const [mode, block] of [['light', rootBlock], ['dark', darkBlock]]) {
     const measured = pairsOf(block).map(([label, fg, bg]) => [label, contrast(fg.rgb, bg)])
     const failing = measured.filter(([, ratio]) => ratio < 4.5)
     assert.deepEqual(failing, [], `below 4.5:1: ${failing.map(([l, r]) => `${l} ${r.toFixed(2)}`).join('; ')}`)
-    assert.equal(measured.length, 4)
+    assert.equal(measured.length, 5)
   })
 }
 
@@ -71,5 +72,21 @@ test('selected chips and the pending badge stay bound to --accent-text', () => {
   }
   for (const selector of ['.effort-chip.on', '.fs-opt.on', '.q-opt.on', '.hd .pending']) {
     assert.equal(colorOf(selector), 'var(--accent-text)', `${selector} color`)
+  }
+})
+
+// 实心底主按钮也要钉在 fill 令牌上：只改令牌值、选择器改回 --accent 时，
+// 上面的白字配对仍绿，真实按钮却退回提亮过的 accent。
+test('filled primary controls use --accent-fill', () => {
+  const backgroundOf = (selector) => {
+    const re = new RegExp(selector.replace(/[.]/g, '\\.') + '\\s*\\{([^}]*)\\}')
+    const m = css.match(re)
+    assert.ok(m, `missing rule: ${selector}`)
+    const decl = m[1].match(/(?:^|;)\s*background\s*:\s*([^;]+);/)
+    assert.ok(decl, `missing background declaration: ${selector}`)
+    return decl[1].trim()
+  }
+  for (const selector of ['.btn-primary', '.c-send']) {
+    assert.equal(backgroundOf(selector), 'var(--accent-fill)', `${selector} background`)
   }
 })

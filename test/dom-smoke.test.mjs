@@ -1273,6 +1273,9 @@ test('a toast rides above the composer and drops back to the stylesheet offset o
   app.window.history.replaceState(null, '', '#/')
   app.window.dispatchEvent(new app.window.Event('hashchange'))
   await waitFor(() => app.document.querySelector('.composer') === null)
+  // 会话页的 toast 还在显示时切回列表：不再次调用 toast，路由本身也要清掉
+  // 内联偏移，否则这条提示会带着会话页的位置在半空停留到消失。
+  assert.equal(toast.style.bottom, '', 'route clears the inline offset before the next toast')
   app.window.__dshwm.toast('已归档')
   assert.equal(toast.style.bottom, '', 'back on the list the inline offset is cleared')
 })

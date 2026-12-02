@@ -223,6 +223,21 @@ async function runCase(browser, base, { label, viewport, scheme, empty = false }
       })
       check(`${label} 会话行可访问名称`, !!rowA11y.label, rowA11y.label || '')
       check(`${label} 装饰字形不进读屏树`, rowA11y.goHidden && rowA11y.chevHidden)
+      // 两个菜单入口的命中区：负内边距撑到约 44px 高（触控目标）；宽度由
+      // 字形渲染决定（随平台字体浮动），用区间钉住而不是精确值。
+      const glyph = await page.evaluate(() => {
+        const rect = (sel) => {
+          const node = document.querySelector(sel)
+          if (!node) return null
+          const r = node.getBoundingClientRect()
+          return { w: r.width, h: r.height }
+        }
+        return { go: rect('.srow .go'), ws: rect('.ws-menu') }
+      })
+      check(`${label} 行内⋯命中区`, !!glyph.go && glyph.go.h >= 43.5 && glyph.go.w >= 32 && glyph.go.w <= 40,
+        glyph.go ? `${glyph.go.w.toFixed(1)}×${glyph.go.h.toFixed(1)}` : 'missing')
+      check(`${label} 工作区⋯命中区`, !!glyph.ws && glyph.ws.h >= 43.5 && glyph.ws.w >= 30 && glyph.ws.w <= 38,
+        glyph.ws ? `${glyph.ws.w.toFixed(1)}×${glyph.ws.h.toFixed(1)}` : 'missing')
     }
 
     if (empty) {

@@ -130,6 +130,7 @@
     logoutDesc: '退出后需要重新登录才能继续。',
     stopFail: '停止失败，请重试',
     settings: '设置',
+    more: '更多',
     downloadFail: '下载失败',
     downloadStart: '开始下载',
     noFiles: '工作区没有可下载的文件',
@@ -280,6 +281,7 @@
     logoutDesc: 'You will need to sign in again to continue.',
     stopFail: 'Stop failed. Try again.',
     settings: 'Settings',
+    more: 'More',
     downloadFail: 'Download failed',
     downloadStart: 'Download started',
     noFiles: 'No downloadable files in the workspace',
@@ -1040,7 +1042,7 @@
     }
     if (opts.menu) {
       var mn = el('button', null, '⋯')
-      mn.setAttribute('aria-label', T.settings)
+      mn.setAttribute('aria-label', menuLabel())
       mn.addEventListener('click', openSettingsSheet)
       hd.appendChild(mn)
     }
@@ -1067,16 +1069,22 @@
       .then(function (v) { if (v && v.authenticated === false) gotoLogin() })
       .catch(function () {})
   }
+  // S2: 会话页的面板里有会话操作（归档当前会话），读屏名与标题跟随入口叫
+  // 「更多」；列表页同一面板只有设置项，保持「设置」。判据与会话页归档行
+  // 同源（currentChatId），二级页返回键也用它跟随。
+  function menuLabel() {
+    return currentChatId() ? T.more : T.settings
+  }
   // 设置面板：标题 + 「字号与字体」（二级页入口，右侧显示当前档位）+ 「退出登录」。
   function openSettingsSheet() {
-    openSheet(function (/** @type {any} */ sheet) { renderSettingsSheet(sheet) }, T.settings)
+    openSheet(function (/** @type {any} */ sheet) { renderSettingsSheet(sheet) }, menuLabel())
   }
   /** @param {any} sheet */
   function renderSettingsSheet(sheet) {
     sheet.textContent = ''
     sheet.__sheetBack = null
-    retargetSheet(sheet, T.settings)
-    sheet.appendChild(el('div', 'sheet-title', T.settings))
+    retargetSheet(sheet, menuLabel())
+    sheet.appendChild(el('div', 'sheet-title', menuLabel()))
     var font = el('button', 'sheet-item si-row')
     font.setAttribute('type', 'button')
     font.appendChild(el('span', 'si-label', T.fontSetting))
@@ -1097,6 +1105,18 @@
     lang.appendChild(langChev)
     lang.addEventListener('click', function () { renderLangSheet(sheet) })
     sheet.appendChild(lang)
+    // S2: 会话页的 ⋯ 菜单给当前会话一个可见的归档入口——归档原本只活在
+    // 列表长按里，触屏用户没有发现路径；列表页没有「当前会话」，这一行不
+    // 出现。放在退出登录之前，字号与语言的行序保持不变。
+    var cur = currentChatId()
+    if (cur) {
+      var ar = iconItem('sheet-item', archiveIcon(), T.archive)
+      ar.addEventListener('click', function () {
+        closeSheet()
+        archiveSession(cur)
+      })
+      sheet.appendChild(ar)
+    }
     var out = el('button', 'sheet-item danger', T.logout)
     out.addEventListener('click', function () {
       // 登出丢掉的是整个会话上下文，误触不可逆：先过确认弹层（复用确认框管线，
@@ -1132,10 +1152,10 @@
     retargetSheet(sheet, T.fontSetting)
 
     var nav = el('div', 'sheet-nav')
-    var back = el('button', 'sheet-back', '‹ ' + T.settings)
+    var back = el('button', 'sheet-back', '‹ ' + menuLabel())
     back.setAttribute('type', 'button')
-    // S16: 字形 ‹ 是装饰前缀，aria-label 让读屏只播报「设置」。
-    back.setAttribute('aria-label', T.settings)
+    // S16: 字形 ‹ 是装饰前缀，aria-label 让读屏只播报面板名。
+    back.setAttribute('aria-label', menuLabel())
     back.addEventListener('click', function () { renderSettingsSheet(sheet) })
     nav.appendChild(back)
     nav.appendChild(el('div', 'sheet-nav-title', T.fontSetting))
@@ -1297,10 +1317,10 @@
     retargetSheet(sheet, T.langSetting)
 
     var nav = el('div', 'sheet-nav')
-    var back = el('button', 'sheet-back', '‹ ' + T.settings)
+    var back = el('button', 'sheet-back', '‹ ' + menuLabel())
     back.setAttribute('type', 'button')
-    // S16: 字形 ‹ 是装饰前缀，aria-label 让读屏只播报「设置」。
-    back.setAttribute('aria-label', T.settings)
+    // S16: 字形 ‹ 是装饰前缀，aria-label 让读屏只播报面板名。
+    back.setAttribute('aria-label', menuLabel())
     back.addEventListener('click', function () { renderSettingsSheet(sheet) })
     nav.appendChild(back)
     nav.appendChild(el('div', 'sheet-nav-title', T.langSetting))
@@ -1649,6 +1669,19 @@
           head.appendChild(chev)
           head.appendChild(el('span', 'ws-name', g.name))
           if (folded) head.appendChild(el('span', 'ws-count', String(g.items.length)))
+          if (g.ws) {
+            // S2: 工作区的重命名与删除同样只活在长按里——名字右侧补「⋯」
+            // 打开同一个面板；未分组桶不是工作区，没有可管理的动作。
+            var wsMenu = el('span', 'ws-menu', '⋯')
+            wsMenu.setAttribute('aria-hidden', 'true')
+            wsMenu.addEventListener('click', function (/** @type {any} */ ev) {
+              ev.stopPropagation()
+              ev.preventDefault()
+              if (headLp.wasFired()) return
+              openWorkspaceSheet(g.ws)
+            })
+            head.appendChild(wsMenu)
+          }
           head.setAttribute('aria-expanded', folded ? 'false' : 'true')
           head.addEventListener('click', function () {
             if (headLp.wasFired()) return // long-press already opened the ws sheet
@@ -1691,7 +1724,7 @@
               var meta = relTime(s.updatedAt) + (s.running ? ' · ' + T.running : '')
               body.appendChild(el('div', 'm', meta))
               row.appendChild(body)
-              var go = el('span', 'go', '›')
+              var go = el('span', 'go', '⋯')
               go.setAttribute('aria-hidden', 'true')
               row.appendChild(go)
               // S16: 可见文本里标题与时间是「Alpha刚刚」粘连的，读屏按可访问
@@ -1705,6 +1738,14 @@
               // (archive); the trailing synthesized tap is swallowed once.
               var rowLp = attachLongPress(row, function () { openSessionSheet(s) })
               attachRowMenuKey(row, function () { openSessionSheet(s) })
+              // S2: 「⋯」是长按面板的可见入口——点它开同一个面板，不再让
+              // 新用户去猜长按；拦住冒泡，行本身的点击仍是进入会话。
+              go.addEventListener('click', function (/** @type {any} */ ev) {
+                ev.stopPropagation()
+                ev.preventDefault()
+                if (rowLp.wasFired()) return
+                openSessionSheet(s)
+              })
               box.appendChild(row)
             })(g.items[j])
           }
@@ -1729,6 +1770,27 @@
   }
 
   // ── session row sheet (long-press): archive ─────────────────
+  // 归档共用路径：列表的长按面板与会话页菜单都走这里。回包整体替换归档集；
+  // 从会话页归档的是当前会话，列表里已没有它，同页替换回列表路由——深链
+  // 进来的会话历史栈里没有应用内上一条，history.back() 会退到应用外把页
+  // 面卸载（250ms 兜底来不及救），所以这里不用返回键的后退路径。
+  function archiveSession(/** @type {any} */ id) {
+    rpc('workspace.archiveSession', { sessionId: id }).then(function (v) {
+      var ids = (v && v.archivedSessionIds) || []
+      state.archived = Object.create(null)
+      for (var i = 0; i < ids.length; i++) state.archived[ids[i]] = true
+      toast(T.archived)
+      if (state.view === 'list') renderList()
+      else if (state.view === 'chat' && chat && chat.id === id) {
+        history.replaceState(null, '', '#/')
+        route()
+      }
+    }).catch(function (e) {
+      console.error('[archive]', e)
+      toast(T.archiveFail)
+    })
+  }
+
   function openSessionSheet(/** @type {any} */ s) {
     openSheet(function (/** @type {any} */ sheet) {
       // Menu caption is fixed (a raw session title reads like page content);
@@ -1738,16 +1800,7 @@
       var ar = iconItem('sheet-item', archiveIcon(), T.archive)
       ar.addEventListener('click', function () {
         closeSheet()
-        rpc('workspace.archiveSession', { sessionId: s.sessionId }).then(function (v) {
-          var ids = (v && v.archivedSessionIds) || []
-          state.archived = Object.create(null)
-          for (var i = 0; i < ids.length; i++) state.archived[ids[i]] = true
-          toast(T.archived)
-          if (state.view === 'list') renderList()
-        }).catch(function (e) {
-          console.error('[archive]', e)
-          toast(T.archiveFail)
-        })
+        archiveSession(s.sessionId)
       })
       sheet.appendChild(ar)
     }, T.sessionActions)

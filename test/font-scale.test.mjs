@@ -25,7 +25,7 @@ function declarationsBySelector() {
 // 固定区：页头与按钮、徽标与时间戳、面板自身的字号。
 const FIXED = [
   '.hd', '.hd h1', '.hd .sub', '.hd button', '.hd .back', '.hd .pending', '.hd .hd-model',
-  '.ws-chev', '.ws-count', '.srow .go', '.ws-empty-cta',
+  '.ws-chev', '.ws-count', '.srow .go', '.ws-empty-cta', '.ws-menu',
   '.jump-down', '.tsep', '.msg.user .mt', '.stopped', '.chatnote',
   '.c-attach', '.c-send', '.c-chip', '.c-chip-x',
   '.sheet-close', '.sheet-title', '.sheet-sec', '.sheet-empty',

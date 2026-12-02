@@ -19,9 +19,11 @@ official code.
 ## Features
 
 - **Sessions**: grouped by workspace and collapsible, plus "Ungrouped"; create,
-  rename, and delete workspaces — deleting only removes a workspace from the
-  list, keeping the directory and session records, and its sessions move to
-  "Ungrouped"; long-press a session to archive it; the header plus and the
+  rename, and delete workspaces — rename and delete live behind the workspace
+  row's ⋯ menu or a long-press, and deleting only removes a workspace from the
+  list, keeping the directory and session records, with its sessions moving to
+  "Ungrouped"; long-press a session or tap its ⋯ to archive it, and the
+  session page's ⋯ menu archives the open session; the header plus and the
   empty-state button first ask whether to create a workspace or a session —
   a new workspace picks its folder through an inline directory browser and is
   created together with its session, while a new session only picks an existing

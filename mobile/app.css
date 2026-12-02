@@ -285,6 +285,20 @@ html, body {
   color: var(--text3);
   line-height: 17px;
 }
+/* 工作区名右侧的「⋯」：重命名与删除的可见入口，可点不折叠；同款负 margin
+   技巧把命中区撑到约 44px 高，字形视觉位置贴住内容右缘。 */
+.ws-menu {
+  flex: none;
+  margin-top: -12px;
+  margin-bottom: -12px;
+  margin-left: auto;
+  margin-right: -6px;
+  padding: 12px 6px 12px 8px;
+  color: var(--text3);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
 .srow {
   display: flex;
   align-items: center;
@@ -340,7 +354,17 @@ html, body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.srow .go { flex: none; color: var(--text3); font-size: 18px; }
+/* 「⋯」是长按面板的可见入口，可点：用负 margin 抵消内边距，视觉位置不变，
+   命中区撑到约 44px 高——字形本身不进读屏树，行带着 aria-haspopup 播报。 */
+.srow .go {
+  flex: none;
+  margin: -12px -8px;
+  padding: 12px 8px;
+  color: var(--text3);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
 
 .empty {
   padding: 56px 24px;

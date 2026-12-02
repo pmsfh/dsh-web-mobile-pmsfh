@@ -754,6 +754,119 @@ test('session rows expose an accessible name joining title and time', async (t) 
   assert.deepEqual(app.errors, [])
 })
 
+test('tapping the row menu glyph opens the session sheet without navigating', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+
+  const row = [...app.document.querySelectorAll('.srow')]
+    .find((node) => node.querySelector('.t').textContent === 'Alpha')
+  row.querySelector('.go').click()
+  await waitFor(() => app.document.querySelector('.sheet-title'))
+
+  assert.equal(app.document.querySelector('.sheet-title').textContent, 'Session actions')
+  assert.ok([...app.document.querySelectorAll('.sheet .sheet-item')]
+    .some((node) => node.textContent.includes('Archive this session')))
+  // 「⋯」拦住冒泡：行的点击仍是进入会话，这里停留在列表页。
+  assert.equal(app.window.location.hash, '')
+  assert.ok(app.document.querySelector('.srow'), 'still on the list page')
+  assert.deepEqual(app.errors, [])
+})
+
+test('workspace headers expose a menu glyph for rename and delete; the ungrouped bucket has none', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+
+  // W One 与 Empty 是真实工作区，各带一个「⋯」；未分组桶没有可管理的动作。
+  const menus = [...app.document.querySelectorAll('.ws-menu')]
+  assert.equal(menus.length, 2)
+  assert.equal(menus[0].getAttribute('aria-hidden'), 'true')
+  // ⋯ 只开管理面板，不能触发组头的折叠点击：aria-expanded 保持展开。
+  // 每次都重新查询——折叠会重渲染列表，旧节点引用看不到新状态。
+  assert.equal(app.document.querySelector('.ws-head').getAttribute('aria-expanded'), 'true')
+  menus[0].click()
+  await waitFor(() => app.document.querySelector('.sheet-title'))
+  assert.equal(app.document.querySelector('.ws-head').getAttribute('aria-expanded'), 'true')
+
+  const actions = [...app.document.querySelectorAll('.sheet .sheet-item')].map((node) => node.textContent)
+  assert.ok(actions.some((text) => text.includes('Rename workspace')))
+  assert.ok(actions.some((text) => text.includes('Delete workspace')))
+  app.document.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await waitFor(() => !app.document.querySelector('.sheet'))
+  assert.equal(app.document.querySelector('.ws-head').getAttribute('aria-expanded'), 'true')
+  assert.deepEqual(app.errors, [])
+})
+
+test('the session page menu archives the open session and returns to the list', async (t) => {
+  const app = createApp({ rpc: { '/api/workspace/archiveSession': () => ({ archivedSessionIds: ['s1', 's5'] }) } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  emitSnapshot(app, [])
+  await waitFor(() => app.document.querySelector('.c-input'))
+
+  // 会话页入口读屏名与面板标题是「更多」（面板里含会话操作）；列表页同一
+  // 面板仍是「设置」（既有用例守住）。
+  const menuBtn = app.document.querySelector('.hd button[aria-label="More"]')
+  assert.ok(menuBtn, 'chat header exposes the More entry')
+  menuBtn.click()
+  await waitFor(() => app.document.querySelector('.sheet .si-row'))
+  assert.equal(app.document.querySelector('.sheet').getAttribute('aria-label'), 'More')
+  assert.equal(app.document.querySelector('.sheet-title').textContent, 'More')
+  // 会话页菜单比列表页多一行「归档此会话」，紧挨退出登录之前；列表页没有
+  // 当前会话，那一侧仍只有三行（既有用例守住）。
+  const rows = [...app.document.querySelectorAll('.sheet .sheet-item')]
+  assert.equal(rows.length, 4)
+  assert.ok(rows[2].textContent.includes('Archive this session'))
+  assert.ok(rows[2].querySelector('svg'))
+  assert.equal(rows[2].querySelector('svg').getAttribute('aria-hidden'), 'true')
+
+  rows[2].click()
+  await waitFor(() => !app.document.querySelector('.sheet'))
+  // 归档的是当前会话：面板关掉后退回列表，Alpha 消失、Beta 与未分组仍在。
+  await waitFor(() => app.document.querySelector('.ws-head'), 3000)
+  const titles = [...app.document.querySelectorAll('.srow .t')].map((node) => node.textContent)
+  assert.ok(!titles.includes('Alpha'))
+  assert.ok(titles.includes('Beta'))
+  assert.ok(titles.includes('Loose'))
+  const archive = app.calls.find((c) => c.path.endsWith('/api/workspace/archiveSession'))
+  assert.ok(archive, 'the archive RPC went out once')
+  assert.equal(archive.body.payload.args.request.sessionId, 's1')
+  assert.deepEqual(app.errors, [])
+})
+
+test('archiving a deep-linked session replaces the route back to the list without navigating back', async (t) => {
+  const app = createApp({ rpc: { '/api/workspace/archiveSession': () => ({ archivedSessionIds: ['s1', 's5'] }) } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  // 深链：openChat 用 replaceState 落在 #/s/s1，历史栈里没有应用内上一条。
+  await openChat(app)
+  emitSnapshot(app, [])
+  await waitFor(() => app.document.querySelector('.c-input'))
+
+  // 打桩 history.back：后退会落到应用外的历史条目把页面卸载，归档回列表
+  // 必须走同页 replaceState，不能碰它。
+  const backs = []
+  const nativeBack = app.window.history.back
+  app.window.history.back = function () { backs.push(app.window.location.hash) }
+
+  app.document.querySelector('.hd button[aria-label="More"]').click()
+  await waitFor(() => app.document.querySelector('.sheet .si-row'))
+  const rows = [...app.document.querySelectorAll('.sheet .sheet-item')]
+  assert.equal(rows.length, 4)
+  rows[2].click()
+  await waitFor(() => app.document.querySelector('.ws-head'), 3000)
+  assert.equal(backs.length, 0, 'archiving must not call history.back')
+  assert.equal(app.window.location.hash, '#/')
+  const titles = [...app.document.querySelectorAll('.srow .t')].map((node) => node.textContent)
+  assert.ok(!titles.includes('Alpha'))
+  assert.ok(titles.includes('Beta'))
+  assert.ok(titles.includes('Loose'))
+  app.window.history.back = nativeBack
+  assert.deepEqual(app.errors, [])
+})
+
 test('a running turn with no assistant output shows a thinking placeholder', async (t) => {
   const app = createApp()
   t.after(() => app.dom.window.close())

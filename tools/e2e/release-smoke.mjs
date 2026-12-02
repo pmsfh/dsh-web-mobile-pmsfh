@@ -117,7 +117,7 @@ async function checkFontSheet(page) {
   }
   await menu.click()
   await page.waitForSelector('.sheet .sheet-item.si-row', { timeout: 5000 })
-  await page.locator('.sheet .sheet-item.si-row').click()
+  await page.locator('.sheet .sheet-item.si-row').first().click()
   await page.waitForSelector('.fs-opt', { timeout: 5000 })
   await page.locator('.fs-opt[data-scale="1.25"]').click()
   await page.waitForTimeout(80)

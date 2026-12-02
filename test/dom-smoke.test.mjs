@@ -1842,3 +1842,38 @@ test('downloading a workspace file announces that it started', async (t) => {
   assert.equal(toasts[0], 'Download started', 'the click is acknowledged right away')
   assert.deepEqual(app.errors.filter((e) => !String(e).includes('[download]')), [])
 })
+
+// ── 助手消息全宽（S3）─────────────────────────────────────────────
+// jsdom 无真实布局，宽度与滚动条在 Chromium 探针里量；这里守规则块绑定，
+// 防止气泡宽度或 chrome 改动悄悄回退（88% 上限必须只属于用户气泡）。
+
+test('assistant messages go full-width without bubble chrome; the 88% cap is user-only', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+
+  const baseBlock = cssSource.match(/^\.msg \{([^}]*)\}/m)
+  assert.ok(baseBlock, 'the .msg base rule block exists')
+  assert.equal(baseBlock[1].includes('max-width'), false, 'the 88% cap must not sit on the shared base')
+  const userBlock = cssSource.match(/^\.msg\.user \{([^}]*)\}/m)
+  assert.ok(userBlock, 'the .msg.user rule block exists')
+  assert.ok(userBlock[1].includes('max-width: 88%'), 'the user bubble keeps the 88% cap')
+  const assistantBlock = cssSource.match(/^\.msg\.assistant \{([^}]*)\}/m)
+  assert.ok(assistantBlock, 'the .msg.assistant rule block exists')
+  assert.ok(assistantBlock[1].includes('align-self: stretch'), 'assistant messages stretch like tool cards')
+  assert.equal(assistantBlock[1].includes('background'), false, 'no bubble surface on assistant messages')
+  assert.equal(assistantBlock[1].includes('border'), false, 'no bubble border on assistant messages')
+  assert.equal(assistantBlock[1].includes('min-width'), false, 'the short-message width floor is gone with the bubble')
+  // 纯推理步骤的空壳清理：bare 不再需要 drop chrome（没有 chrome 可丢），
+  // 只保留隐藏正文的规则。
+  assert.equal(cssSource.includes('.msg.assistant.bare {'), false, 'the retired bare chrome block is gone')
+  // 滚动提示：宽表格与代码块横向滚动必须有可见线索。锚定带 height 声明的
+  // 滚动条规则块——-thumb 变体（无 height）不算数，删掉 table 分支即挂红。
+  assert.ok(/\.md pre::-webkit-scrollbar[^{]*\{[^}]*height:[^}]*\}/.test(cssSource), 'the code-block scrollbar rule exists')
+  assert.ok(/\.md table::-webkit-scrollbar[^{]*\{[^}]*height:[^}]*\}/.test(cssSource), 'the table scrollbar rule exists')
+  assert.ok(cssSource.includes('scrollbar-width: thin'), 'Firefox gets a thin scrollbar hint too')
+  // 拇指颜色钉住 --text3（≥3:1 对比度）：换回 --border 之类低对比令牌即挂红。
+  assert.ok(/::-webkit-scrollbar-thumb[^{]*\{[^}]*background:\s*var\(--text3\)/.test(cssSource), 'the scrollbar thumb paints with the text3 token')
+  assert.ok(cssSource.includes('scrollbar-color: var(--text3) transparent'), 'Firefox scrollbar-color syncs the same text3 token')
+  assert.deepEqual(app.errors, [])
+})

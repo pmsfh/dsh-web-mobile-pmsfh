@@ -400,25 +400,24 @@ html, body {
    默认 flex-shrink 会把它们压成只剩 1px 边框的横线（2026-11-18 真机）。 */
 .chat > * { flex: none; }
 .msg {
-  max-width: 88%;
   padding: 9px 12px;
   border-radius: 14px;
   font-size: calc(var(--font-base) * var(--font-scale));
   overflow-wrap: break-word;
 }
 .msg.user {
+  max-width: 88%;
   align-self: flex-end;
   background: var(--bubble-user);
   color: var(--bubble-user-text);
   border-bottom-right-radius: 4px;
   white-space: pre-wrap;
 }
+/* S3: 助手消息去气泡改全宽——表格与代码块不再被 88% 气泡侧切，宽度与
+   工具卡对齐（同为 align-self: stretch）；气泡底、边框与内边距一并去掉。 */
 .msg.assistant {
-  align-self: flex-start;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-bottom-left-radius: 4px;
-  min-width: 60px;
+  align-self: stretch;
+  padding: 0;
 }
 /* ── in-chat time anchors ─────────────────────────────────── */
 .tsep {
@@ -441,13 +440,8 @@ html, body {
 
 .msg.assistant.live { opacity: 0.85; }
 .msg.assistant.live .md.raw { white-space: pre-wrap; }
-/* Reasoning-only step: keep the fold, drop the empty bubble box. */
-.msg.assistant.bare {
-  background: transparent;
-  border: 0;
-  padding: 0;
-  max-width: 100%;
-}
+/* Reasoning-only step: keep the fold, hide the body. The bubble box itself
+   is gone since S3 made assistant messages full-width and chrome-less. */
 .msg.assistant.bare .md { display: none; }
 /* A step with neither text nor reasoning contributes nothing. */
 .msg.assistant.empty { display: none; }
@@ -502,6 +496,22 @@ html, body {
   background: rgba(127, 127, 127, 0.12);
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
+}
+/* S3: 宽表格与长代码行在窄屏横向滚动时要有可见线索——移动端 WebKit 默
+   认隐藏滚动条，这里显式画一条细拇指条，右侧有内容不再靠猜。 */
+.md pre::-webkit-scrollbar,
+.md table::-webkit-scrollbar {
+  height: 6px;
+}
+.md pre::-webkit-scrollbar-thumb,
+.md table::-webkit-scrollbar-thumb {
+  background: var(--text3);
+  border-radius: 3px;
+}
+.md pre,
+.md table {
+  scrollbar-width: thin;
+  scrollbar-color: var(--text3) transparent;
 }
 .md pre code {
   padding: 0;

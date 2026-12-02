@@ -2281,9 +2281,10 @@
 
   /**
    * Steps that carried only reasoning (or only tool calls) would otherwise
-   * leave a bordered, padded bubble with nothing inside — that is the blank
-   * gap users see between two collapsed "思考过程" rows. `bare` drops the
-   * bubble chrome when there is nothing to show but the reasoning fold;
+   * show an empty assistant body hanging under the reasoning fold — that is
+   * the blank gap users see between two collapsed "思考过程" rows. `bare`
+   * hides the markdown body when there is nothing to show but the fold
+   * (assistant messages carry no bubble chrome since S3 made them full-width);
    * `empty` removes the node entirely when neither text nor reasoning exists.
    */
   function syncStepChrome(/** @type {any} */ st, /** @type {any} */ text, /** @type {any} */ hasReason) {

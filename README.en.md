@@ -49,7 +49,10 @@ official code.
 - **Models**: switch model and reasoning level within a session; a failed load
   shows the cause and offers retry
 - **Files**: list and download workspace files, read-only
-- **Interface**: Chinese and English follow the browser, light and dark follow
+- **Interface**: Chinese and English — the browser language is used unless a
+  choice was made in the settings sheet, where "Language" switches between
+  中文 and English and saves it on the device (the page reloads to apply);
+  light and dark follow
   the system; the composer rides above the soft keyboard; overlays share one
   focus scheme — the background is not interactive while open, Tab and Esc are
   bounded, focus returns to where it was on close, bottom sheets carry a top

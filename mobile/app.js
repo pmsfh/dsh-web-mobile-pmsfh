@@ -43,7 +43,15 @@
   /** @typedef {import('../types.d.ts').RpcError} RpcError */
 
   // ── i18n ────────────────────────────────────────────────────
-  var zh = (navigator.language || 'zh').toLowerCase().indexOf('zh') === 0
+  // 语言来源：本机显式选择（设置面板「语言」，见 LANG_KEY）优先；没选过则随
+  // 浏览器。判定规则与服务端 pickDocLang 对齐：zh 开头走中文，其余英文，缺省
+  // 中文。选过的语言在页面重载后仍生效，独立分发不再强绑浏览器语言。
+  var LANG_KEY = 'dsh-web-mobile-pmsfh:lang'
+  var savedLang = null
+  try { savedLang = localStorage.getItem(LANG_KEY) } catch (e) {}
+  var zh = savedLang === 'en' ? false
+    : savedLang === 'zh' ? true
+    : (navigator.language || 'zh').toLowerCase().indexOf('zh') === 0
   // index.html 静态标记是 zh-CN 兜底；运行时随语言包对齐，让标签页标题与
   // 读屏发音规则和界面语言一致。
   document.documentElement.lang = zh ? 'zh-CN' : 'en'
@@ -195,6 +203,9 @@
     fontMetaBody: '正文',
     fontSaved: '已保存到本机',
     fontReset: '恢复默认',
+    // 设置面板「语言」
+    langSetting: '语言',
+    langHint: '切换后页面会重新加载。',
   } : {
     title: 'Sessions',
     docTitle: 'Sessions · Mobile',
@@ -341,6 +352,8 @@
     fontMetaBody: 'Body text',
     fontSaved: 'Saved on this device',
     fontReset: 'Reset to default',
+    langSetting: 'Language',
+    langHint: 'The page reloads to apply your choice.',
   }
 
   // ── markdown (vendored markdown-it; raw HTML disabled) ─────
@@ -1073,6 +1086,17 @@
     font.appendChild(chev)
     font.addEventListener('click', function () { renderFontSheet(sheet) })
     sheet.appendChild(font)
+    // 语言：一级入口行 + 二级单选页（与字号与字体同款）；点选后落 localStorage
+    // 并重载页面，让启动判定按新语言走一遍（词条表是启动时定死的，原地换不安全）。
+    var lang = el('button', 'sheet-item si-row')
+    lang.setAttribute('type', 'button')
+    lang.appendChild(el('span', 'si-label', T.langSetting))
+    lang.appendChild(el('span', 'si-value', zh ? '中文' : 'English'))
+    var langChev = el('span', 'si-chev', '›')
+    langChev.setAttribute('aria-hidden', 'true')
+    lang.appendChild(langChev)
+    lang.addEventListener('click', function () { renderLangSheet(sheet) })
+    sheet.appendChild(lang)
     var out = el('button', 'sheet-item danger', T.logout)
     out.addEventListener('click', function () {
       // 登出丢掉的是整个会话上下文，误触不可逆：先过确认弹层（复用确认框管线，
@@ -1258,6 +1282,77 @@
     applyFontPrefs()
     saveFontPrefs()
     syncFontSheet(sheet, true)
+  }
+
+  // 语言：设置面板的二级页（复用字号页的面板壳与 radiogroup 机制）。语言名用
+  // 各自的语言书写（中文 / English），不随当前界面语言翻译——这是语言选择器
+  // 的通行惯例，切到不认识的文字反而找不到回程。点选即落盘并重载页面；重载由
+  // 调用方（浏览器）完成，这里不原地换词条表。
+  /** @param {any} sheet */
+  function renderLangSheet(sheet) {
+    sheet.textContent = ''
+    sheet.scrollTop = 0
+    // 登记给面板壳：Esc 先退回设置页，再按一次才关。
+    sheet.__sheetBack = function () { renderSettingsSheet(sheet) }
+    retargetSheet(sheet, T.langSetting)
+
+    var nav = el('div', 'sheet-nav')
+    var back = el('button', 'sheet-back', '‹ ' + T.settings)
+    back.setAttribute('type', 'button')
+    // S16: 字形 ‹ 是装饰前缀，aria-label 让读屏只播报「设置」。
+    back.setAttribute('aria-label', T.settings)
+    back.addEventListener('click', function () { renderSettingsSheet(sheet) })
+    nav.appendChild(back)
+    nav.appendChild(el('div', 'sheet-nav-title', T.langSetting))
+    sheet.appendChild(nav)
+
+    sheet.appendChild(el('div', 'sheet-note', T.langHint))
+
+    var opts = el('div', null)
+    opts.setAttribute('role', 'radiogroup')
+    opts.setAttribute('aria-label', T.langSetting)
+    var LANGS = [
+      { id: 'zh', name: '中文' },
+      { id: 'en', name: 'English' },
+    ]
+    for (var i = 0; i < LANGS.length; i++) {
+      (function (l) {
+        var b = el('button', 'fs-opt lang-opt')
+        b.setAttribute('type', 'button')
+        b.setAttribute('role', 'radio')
+        b.setAttribute('data-lang', l.id)
+        var dot = el('span', 'fs-opt-dot')
+        dot.setAttribute('aria-hidden', 'true')
+        b.appendChild(dot)
+        b.appendChild(el('span', 'fs-opt-name', l.name))
+        b.addEventListener('click', function () { setUiLang(l.id) })
+        opts.appendChild(b)
+      })(LANGS[i])
+    }
+    sheet.appendChild(opts)
+    wireRadioGroup(opts)
+    syncLangSheet(sheet)
+  }
+  // 选中态随生效语言同步（roving tabindex：只有选中项占一个 Tab 位）。没显式
+  // 选过语言时也高亮浏览器语言对应的项——一级入口行的读数显示的就是生效值，
+  // 两处口径一致；此时点它仍是 no-op，不会替用户落存档。
+  /** @param {any} sheet */
+  function syncLangSheet(sheet) {
+    if (!sheet.isConnected) return
+    var current = zh ? 'zh' : 'en'
+    var opts = sheet.querySelectorAll('.lang-opt')
+    for (var i = 0; i < opts.length; i++) {
+      var on = opts[i].getAttribute('data-lang') === current
+      opts[i].classList.toggle('on', on)
+      opts[i].setAttribute('aria-checked', on ? 'true' : 'false')
+      opts[i].tabIndex = on ? 0 : -1
+    }
+  }
+  /** @param {string} id */
+  function setUiLang(id) {
+    if ((zh ? 'zh' : 'en') === id) return // 已是生效语言：不写存档、不重载
+    try { localStorage.setItem(LANG_KEY, id) } catch (e) { return }
+    location.reload()
   }
 
   // Header icons are inline SVG, not text glyphs: the visible ink of '⟳' and

@@ -863,7 +863,7 @@ const cssVar = (app, name) => app.document.documentElement.style.getPropertyValu
 // 行内变量写的是 var(--font-<id>) 引用；解析后的字体栈从 computed style 取。
 const cssComputed = (app, name) => app.window.getComputedStyle(app.document.documentElement).getPropertyValue(name)
 const key = (app, target, k) => target.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: k, bubbles: true }))
-const tabStops = (root, selector) => [...root.querySelectorAll(selector)].filter((node) => node.tabIndex === 0).map((node) => node.dataset.scale || node.dataset.family)
+const tabStops = (root, selector) => [...root.querySelectorAll(selector)].filter((node) => node.tabIndex === 0).map((node) => node.dataset.scale || node.dataset.family || node.dataset.lang)
 
 async function openFontPanel(app) {
   await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
@@ -884,10 +884,14 @@ test('settings sheet lists the font entry above sign-out and re-renders in place
   const sheet = app.document.querySelector('.sheet')
   assert.equal(sheet.getAttribute('aria-label'), 'Settings')
   const rows = [...sheet.querySelectorAll('.sheet-item')]
-  assert.equal(rows.length, 2)
+  assert.equal(rows.length, 3)
   assert.ok(rows[0].classList.contains('si-row'), 'font entry comes first')
   assert.equal(rows[0].querySelector('.si-label').textContent, 'Font & size')
-  assert.equal(rows[1].textContent, 'Sign out')
+  assert.ok(rows[1].classList.contains('si-row'), 'language entry sits between font and sign-out')
+  assert.equal(rows[1].querySelector('.si-label').textContent, 'Language')
+  // 语言读数显示生效语言本身（jsdom 默认 en-US → English），不随词条翻译。
+  assert.equal(rows[1].querySelector('.si-value').textContent, 'English')
+  assert.equal(rows[2].textContent, 'Sign out')
   assert.equal(rows[0].querySelector('.si-value').textContent, 'Default · 15.0px')
   assert.equal(rows[0].querySelector('.si-value.is-custom'), null)
   assert.equal(cssVar(app, '--font-scale'), '1')
@@ -936,6 +940,95 @@ test('settings sheet lists the font entry above sign-out and re-renders in place
   await waitFor(() => app.document.querySelector('.sheet .si-row'))
   assert.equal(app.document.querySelectorAll('.fs-opt').length, 0)
   assert.equal(sheet.getAttribute('aria-label'), 'Settings')
+  assert.deepEqual(app.errors, [])
+})
+
+// ── 语言（设置面板二级页）────────────────────────────────────
+// jsdom 的 navigator.language 是 en-US：无存档时界面走英文、English 项高亮。
+const LANG_KEY = 'dsh-web-mobile-pmsfh:lang'
+async function openLangPanel(app) {
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  app.document.querySelector('.hd button[aria-label="Settings"]').click()
+  await waitFor(() => app.document.querySelector('.sheet .si-row'))
+  const rows = app.document.querySelectorAll('.sheet .sheet-item')
+  rows[1].click()
+  await waitFor(() => app.document.querySelectorAll('.sheet .lang-opt').length === 2)
+  return app.document.querySelector('.sheet')
+}
+
+// 重载证据：jsdom 不支持真实导航，location.reload() 调用会以 Not implemented
+// jsdomError 的形式冒进 errors——正好用它证明「真的调了 reload」。
+const navErrors = (app) => app.errors.filter((e) => String((e && e.message) || e).includes('navigation'))
+const otherErrors = (app) => app.errors.filter((e) => !String((e && e.message) || e).includes('navigation'))
+
+test('language panel: picking the other language persists it and reloads the page', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+
+  const sheet = await openLangPanel(app)
+  assert.equal(sheet.getAttribute('aria-label'), 'Language')
+  assert.equal(sheet.querySelector('.sheet-nav-title').textContent, 'Language')
+  assert.equal(sheet.querySelector('.sheet-note').textContent, 'The page reloads to apply your choice.')
+  assert.deepEqual(
+    [...sheet.querySelectorAll('.lang-opt')].map((node) => [
+      node.getAttribute('data-lang'), node.getAttribute('role'), node.getAttribute('aria-checked'),
+      node.querySelector('.fs-opt-name').textContent,
+    ]),
+    [
+      ['zh', 'radio', 'false', '中文'],
+      ['en', 'radio', 'true', 'English'],
+    ],
+  )
+  assert.deepEqual(tabStops(sheet, '.lang-opt'), ['en'])
+
+  // 点当前生效语言：no-op——不写存档、不重载（与字号页点当前档同款）。
+  sheet.querySelector('.lang-opt[data-lang="en"]').click()
+  assert.equal(app.window.localStorage.getItem(LANG_KEY), null)
+  assert.equal(navErrors(app).length, 0)
+  assert.deepEqual(otherErrors(app), [])
+
+  // 点另一语言：写入存档并触发重载，界面语言在新一轮启动时生效。
+  sheet.querySelector('.lang-opt[data-lang="zh"]').click()
+  assert.equal(app.window.localStorage.getItem(LANG_KEY), 'zh')
+  await waitFor(() => navErrors(app).length === 1)
+  assert.deepEqual(otherErrors(app), [])
+})
+
+test('a saved language wins over the browser at boot, both for wording and html lang', async (t) => {
+  const app = createApp({ storage: { [LANG_KEY]: 'zh' } })
+  t.after(() => app.dom.window.close())
+
+  // 存档优先于浏览器语言：词条表整体切到中文，面板文案与语言行读数对齐。
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  assert.equal(app.document.documentElement.lang, 'zh-CN')
+  app.document.querySelector('.hd button[aria-label="设置"]').click()
+  await waitFor(() => app.document.querySelector('.sheet .si-row'))
+  const rows = app.document.querySelectorAll('.sheet .sheet-item')
+  assert.equal(rows[1].querySelector('.si-label').textContent, '语言')
+  assert.equal(rows[1].querySelector('.si-value').textContent, '中文')
+
+  rows[1].click()
+  await waitFor(() => app.document.querySelectorAll('.sheet .lang-opt').length === 2)
+  const sheet = app.document.querySelector('.sheet')
+  assert.equal(sheet.querySelector('.sheet-note').textContent, '切换后页面会重新加载。')
+  assert.deepEqual(tabStops(sheet, '.lang-opt'), ['zh'])
+
+  sheet.querySelector('.lang-opt[data-lang="en"]').click()
+  assert.equal(app.window.localStorage.getItem(LANG_KEY), 'en')
+  await waitFor(() => navErrors(app).length === 1)
+  assert.deepEqual(otherErrors(app), [])
+})
+
+test('an unknown stored language falls back to the browser language at boot', async (t) => {
+  const app = createApp({ storage: { [LANG_KEY]: 'fr' } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  // 非法存档按浏览器语言回退（en-US → English）；index.html 静态兜底是 zh-CN，
+  // 启动后覆写成 en，正好证明读档路径生效。boot 不改写存档本身。
+  assert.equal(app.document.documentElement.lang, 'en')
+  assert.equal(app.window.localStorage.getItem(LANG_KEY), 'fr')
+  const sheet = await openLangPanel(app)
+  assert.deepEqual(tabStops(sheet, '.lang-opt'), ['en'])
   assert.deepEqual(app.errors, [])
 })
 

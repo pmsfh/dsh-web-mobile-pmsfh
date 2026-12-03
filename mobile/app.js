@@ -1070,10 +1070,11 @@
       .catch(function () {})
   }
   // S2: 会话页的面板里有会话操作（归档当前会话），读屏名与标题跟随入口叫
-  // 「更多」；列表页同一面板只有设置项，保持「设置」。判据与会话页归档行
-  // 同源（currentChatId），二级页返回键也用它跟随。
+  // 「更多」；列表页同一面板只有设置项，保持「设置」。判据用 state.view——
+  // 聊天首帧快照到达前 chat 还没建好，跟着 currentChatId 会把读屏名播成
+  // 「设置」；二级页返回键也用它跟随。
   function menuLabel() {
-    return currentChatId() ? T.more : T.settings
+    return state.view === 'chat' ? T.more : T.settings
   }
   // 设置面板：标题 + 「字号与字体」（二级页入口，右侧显示当前档位）+ 「退出登录」。
   function openSettingsSheet() {

@@ -867,6 +867,18 @@ test('archiving a deep-linked session replaces the route back to the list withou
   assert.deepEqual(app.errors, [])
 })
 
+test('the chat header menu is labelled More before the first snapshot arrives', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  // openChat 只等 session/follow 流打开，首帧快照还没发；这时头部 ⋯ 已经
+  // 要按会话页播报「更多」，不能等快照到达后整树重渲染才改。
+  await openChat(app)
+  assert.ok(app.document.querySelector('.hd button[aria-label="More"]'), 'loading chat already labels the menu More')
+  assert.equal(app.document.querySelector('.hd button[aria-label="Settings"]'), null)
+  assert.deepEqual(app.errors, [])
+})
+
 test('a running turn with no assistant output shows a thinking placeholder', async (t) => {
   const app = createApp()
   t.after(() => app.dom.window.close())

@@ -240,6 +240,28 @@ html, body {
 /* Keep rows at their natural height inside the flex column, otherwise a
    list taller than the viewport would be squeezed instead of scrolled. */
 .list > * { flex: none; }
+/* O3: 列表搜索框——head 之下、滚动列表之上的一行固定输入；字号字体走
+   继承（与 .q-custom 同款：随正文档位缩放，触屏 Safari 有 16px 兜底）。 */
+.search-row { flex: none; padding: 8px 12px 0; }
+.search-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  outline: none;
+}
+.search-input:focus { border-color: var(--accent); }
+/* 搜索无结果：安静提示，与空工作区提示同族，不给重按钮。 */
+.search-empty {
+  padding: 40px 24px;
+  text-align: center;
+  color: var(--text3);
+  font-size: calc(16px * var(--font-scale));
+}
 .ws-group { margin-top: 18px; }
 .ws-group.folded .srow { display: none; }
 .ws-head {
@@ -1343,11 +1365,11 @@ details.reasoning[open] summary::before { content: '▾ '; }
 }
 .q-custom:focus { border-color: var(--accent); }
 /* 占位符不再用浏览器默认的 #757575：在输入框底色上只有 4.2:1，改走次级文字色 */
-.c-input::placeholder, .q-custom::placeholder { color: var(--text3); opacity: 1; }
+.c-input::placeholder, .q-custom::placeholder, .search-input::placeholder { color: var(--text3); opacity: 1; }
 /* iOS Safari 会给字号小于 16px 的输入框自动放大整页；这里对触屏 Safari 兜底
    到 16px，桌面与 Android 不受影响（它们的字仍然随档位）。 */
 @supports (-webkit-touch-callout: none) {
-  .c-input, .q-custom { font-size: max(16px, calc(var(--font-base) * var(--font-scale))); }
+  .c-input, .q-custom, .search-input { font-size: max(16px, calc(var(--font-base) * var(--font-scale))); }
 }
 
 /* toast：位置由 app.js 按输入区上沿实时给出（列表页没有输入区时沿用下面的默认偏移）。

@@ -22,8 +22,15 @@ official code.
   rename, and delete workspaces — rename and delete live behind the workspace
   row's ⋯ menu or a long-press, and deleting only removes a workspace from the
   list, keeping the directory and session records, with its sessions moving to
-  "Ungrouped"; long-press a session or tap its ⋯ to archive it, and the
-  session page's ⋯ menu archives the open session; the header plus and the
+  "Ungrouped"; long-press a session or tap its ⋯ to open the session action
+  sheet with pin / unpin and archive, and the session page's ⋯ menu pins or
+  archives the open session — pinned rows float to the top of their group
+  (recency still orders within each tier), the preference stays in the local
+  browser, and archiving a pinned session clears its pin, including archive
+  updates synced from other devices; the search box above
+  the list filters sessions by title (searching overrides group folds without
+  rewriting the fold preference, and groups without matches are hidden
+  entirely); the header plus and the
   empty-state button first ask whether to create a workspace or a session —
   a new workspace picks its folder through an inline directory browser and is
   created together with its session, while a new session only picks an existing

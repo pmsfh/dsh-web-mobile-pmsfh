@@ -168,6 +168,13 @@
     archive: '归档此会话',
     archived: '已归档',
     archiveFail: '归档失败',
+    pin: '置顶',
+    unpin: '去顶',
+    pinDone: '已置顶',
+    unpinDone: '已去顶',
+    pinnedMeta: '置顶',
+    searchPlaceholder: '搜索会话',
+    searchEmpty: '没有匹配的会话',
     dirTitle: '选择工作区目录',
     dirUse: '使用此目录',
     dirNewFolder: '新建文件夹',
@@ -319,6 +326,13 @@
     archive: 'Archive this session',
     archived: 'Archived',
     archiveFail: 'Archive failed',
+    pin: 'Pin to top',
+    unpin: 'Unpin',
+    pinDone: 'Pinned to top',
+    unpinDone: 'Unpinned',
+    pinnedMeta: 'Pinned',
+    searchPlaceholder: 'Search sessions',
+    searchEmpty: 'No matching sessions',
     dirTitle: 'Pick workspace folder',
     dirUse: 'Use this folder',
     dirNewFolder: 'New folder',
@@ -751,12 +765,26 @@
 
   // ── 工作区 follow 流（workspace/follow）：baseline + 增量 ────
   var STREAM_WS = 'ws'
+  // 归档互斥的统一清理：归档集合变化后清掉置顶里的陈旧 id 并落盘。
+  // 本机归档（archiveSession）与跨设备同步（baseline / archived 帧）
+  // 都走这里，置顶偏好不引用任何已归档会话。
+  function pruneArchivedPins() {
+    var changed = false
+    for (var id in state.pinned) {
+      if (state.archived[id]) {
+        delete state.pinned[id]
+        changed = true
+      }
+    }
+    if (changed) savePinned()
+  }
   /** @param {WorkspaceBaselineValue} [b] */
   function applyWorkspaceBaseline(b) {
     state.workspaces = (b && b.items) || []
     state.archived = Object.create(null)
     var ids = (b && b.archivedSessionIds) || []
     for (var i = 0; i < ids.length; i++) state.archived[ids[i]] = true
+    pruneArchivedPins()
     rebuildMemberOf()
     state.wsReady = true
   }
@@ -774,8 +802,13 @@
     if (v.type === 'baseline') {
       applyWorkspaceBaseline(v.value)
       // 首屏：会话已到、基线刚到，直接渲染（此时归档集合才完整），
-      // 不再等 600ms 的去抖刷新，避免加载态多停一拍。
-      if (state.view === 'list' && state.sessions.length) { clearWsFallback(); renderList() }
+      // 不再等 600ms 的去抖刷新，避免加载态多停一拍。直渲染与后台刷新
+      // 共用焦点保护：重连重基线时正在输入不被打断。
+      if (state.view === 'list' && state.sessions.length) {
+        clearWsFallback()
+        captureSearchFocus()
+        renderList()
+      }
       else scheduleRefresh(true)
       return
     }
@@ -802,6 +835,7 @@
       state.archived = Object.create(null)
       var ids = v.archivedSessionIds || []
       for (var ai = 0; ai < ids.length; ai++) state.archived[ids[ai]] = true
+      pruneArchivedPins()
       scheduleRefresh(true); return
     }
   }
@@ -818,6 +852,8 @@
     workspaces: [],               // workspace.list items (workspaceId/path/title/sessionIds)
     memberOf: Object.create(null), // sessionId -> workspaceId (official grouping key)
     collapsed: Object.create(null), // group key -> true (folded group)
+    pinned: Object.create(null),  // sessionId -> true（本机置顶偏好，见 PIN_KEY）
+    searchQuery: '',              // 列表搜索词（页面内临时态，不落盘）
     drafts: Object.create(null),  // sessionId -> composer text; survives a reconnect rebuild
     view: 'list',
     wsReady: false, // workspace/follow baseline applied (archived ids known)
@@ -927,6 +963,26 @@
     } catch (e) {}
   }
   loadCollapsed()
+
+  // 置顶偏好同样只存本机：服务端没有置顶位，跨设备同步不做（与折叠一致）。
+  // 存 id 数组；加载时逐个过滤空值，坏数据整体忽略（宁可不置顶，不抛错）。
+  var PIN_KEY = 'dsh-web-mobile-pmsfh:pinned'
+  function loadPinned() {
+    try {
+      var raw = localStorage.getItem(PIN_KEY)
+      var arr = raw ? JSON.parse(raw) : []
+      if (!Array.isArray(arr)) return
+      for (var i = 0; i < arr.length; i++) if (arr[i]) state.pinned[String(arr[i])] = true
+    } catch (e) {}
+  }
+  function savePinned() {
+    try {
+      var keys = []
+      for (var k in state.pinned) if (state.pinned[k]) keys.push(k)
+      localStorage.setItem(PIN_KEY, JSON.stringify(keys))
+    } catch (e) {}
+  }
+  loadPinned()
 
   // ── font prefs（设置面板「字号与字体」）──────────────────────
   // 纯本机偏好：没有服务端设置接口，落 localStorage。正文基准乘档位倍率 =
@@ -1106,11 +1162,17 @@
     lang.appendChild(langChev)
     lang.addEventListener('click', function () { renderLangSheet(sheet) })
     sheet.appendChild(lang)
-    // S2: 会话页的 ⋯ 菜单给当前会话一个可见的归档入口——归档原本只活在
-    // 列表长按里，触屏用户没有发现路径；列表页没有「当前会话」，这一行不
+    // S2: 会话页的 ⋯ 菜单给当前会话可见的会话操作——置顶与归档原本都只活在
+    // 列表长按里，触屏用户没有发现路径；列表页没有「当前会话」，这两行不
     // 出现。放在退出登录之前，字号与语言的行序保持不变。
     var cur = currentChatId()
     if (cur) {
+      var pin = iconItem('sheet-item', pinIcon(), state.pinned[cur] ? T.unpin : T.pin)
+      pin.addEventListener('click', function () {
+        closeSheet()
+        togglePinSession(cur)
+      })
+      sheet.appendChild(pin)
       var ar = iconItem('sheet-item', archiveIcon(), T.archive)
       ar.addEventListener('click', function () {
         closeSheet()
@@ -1440,6 +1502,12 @@
       svgPath(svg, 'M10 12h4')
     })
   }
+  function pinIcon() {
+    return svgIcon(function (svg) {
+      svgPath(svg, 'M12 17v5')
+      svgPath(svg, 'M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z')
+    })
+  }
   function pencilIcon() {
     return svgIcon(function (svg) {
       svgPath(svg, 'M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z')
@@ -1509,9 +1577,26 @@
   function clearWsFallback() {
     if (wsFallbackTimer) { clearTimeout(wsFallbackTimer); wsFallbackTimer = null }
   }
+  // 列表整页重建（后台刷新、重连 baseline 帧）前的焦点保护：用户正聚焦
+  // 搜索框输入时，先记下值、焦点与选区，renderList 重建后原样还回去，输入
+  // 不被打断（值直接取 DOM：输入法组词或程序设值时 state 可能落后于框内
+  // 所见）。两条重建路径都走这里，还原段在 renderList 里。
+  /** @type {{ value: string, start: number, end: number } | null} */
+  var pendingSearchSel = null
+  function captureSearchFocus() {
+    var searchEl = /** @type {any} */ (document.querySelector('.search-input'))
+    if (searchEl && document.activeElement === searchEl) {
+      pendingSearchSel = {
+        value: searchEl.value,
+        start: searchEl.selectionStart,
+        end: searchEl.selectionEnd,
+      }
+    }
+  }
   function loadList() {
     if (state.view !== 'list') return // chat owns the DOM; list reloads on return
     clearWsFallback()
+    captureSearchFocus()
     renderListLoading()
     // 工作区数据由 workspace/follow 流喂进 state（baseline+增量，掉线重开重基线）；
     // 会话列表走一元 RPC。工作区流失败只表现为「全在未分组」，列表照出。
@@ -1546,6 +1631,7 @@
   }
 
   function renderListError() {
+    pendingSearchSel = null // 焦点还原没有落点，作废
     /** @type {any} */
     var app = document.getElementById('app')
     app.textContent = ''
@@ -1612,15 +1698,76 @@
     var app = document.getElementById('app')
     app.textContent = ''
     app.appendChild(renderHead(T.title, { refresh: true, add: true, menu: true }))
+    // O3: 列表搜索框，head 之下、滚动列表之上的一行固定输入。输入路径只
+    // 重建下面的列表主体（fillList），本节点不重建——焦点与输入法的组词
+    // 都不被打断；后台刷新整页重建后，焦点与选区也还原回来。搜索词是页
+    // 面内临时态，不落盘：进会话再返回列表仍保留过滤，整页刷新后清空。
+    var searchRow = el('div', 'search-row')
+    var searchInput = el('input', 'search-input')
+    searchInput.type = 'search'
+    searchInput.placeholder = T.searchPlaceholder
+    searchInput.setAttribute('aria-label', T.searchPlaceholder)
+    searchInput.setAttribute('autocomplete', 'off')
+    searchInput.value = state.searchQuery || ''
+    searchInput.addEventListener('input', function () {
+      state.searchQuery = searchInput.value
+      var list = document.querySelector('.list')
+      if (!list) return
+      list.textContent = ''
+      fillList(list)
+      syncRunPulse()
+    })
+    searchRow.appendChild(searchInput)
+    app.appendChild(searchRow)
+    // 刚被后台刷新整页重建：值、焦点与选区还给搜索框（用户没点到别处时）。
+    if (pendingSearchSel && document.activeElement === document.body) {
+      if (searchInput.value !== pendingSearchSel.value) {
+        searchInput.value = pendingSearchSel.value
+        state.searchQuery = pendingSearchSel.value
+      }
+      searchInput.focus()
+      try { searchInput.setSelectionRange(pendingSearchSel.start, pendingSearchSel.end) } catch (e) {}
+      pendingSearchSel = null
+    }
     var list = el('div', 'list')
+    fillList(list)
+    app.appendChild(list)
+    syncRunPulse()
+  }
 
+  // 列表主体：行筛选（可见性 → 置顶档 → 搜索词）、工作区分组与空态。
+  // 搜索输入路径只重跑本函数，搜索行节点保持原样。
+  /** @param {any} list */
+  function fillList(list) {
     // Hide blank sessions, archived sessions AND subagent sessions (official
     // sidebar semantics: subagent runs belong to their parent conversation and
     // never get a top-level row; archived stay in workspace accounting only).
     var rows = state.sessions.filter(function (s) {
       return !s.blank && !state.archived[s.sessionId] && s.origin !== 'subagent' && !s.parentSessionId
     })
-    rows.sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0) })
+    // 置顶档位：组内 pinned 浮在前，两档各自按最近更新排序。服务端没有
+    // 置顶位，档位只由本机偏好决定；搜索不改变这条规则（两者可叠加）。
+    rows.sort(function (a, b) {
+      var pa = state.pinned[a.sessionId] ? 0 : 1
+      var pb = state.pinned[b.sessionId] ? 0 : 1
+      if (pa !== pb) return pa - pb
+      return (b.updatedAt || 0) - (a.updatedAt || 0)
+    })
+    // 搜索按会话标题过滤（大小写不敏感的子串匹配）。标题客户端就有
+    // （session.list 的 projections），不需要服务端配合。
+    var query = String(state.searchQuery || '').trim().toLowerCase()
+    var searching = query !== ''
+    if (searching) {
+      rows = rows.filter(function (s) {
+        return sessionTitle(s).toLowerCase().indexOf(query) >= 0
+      })
+    }
+
+    if (searching && rows.length === 0) {
+      // 搜索无结果：安静提示，不给重按钮——清掉搜索词即可复原。
+      list.appendChild(el('div', 'search-empty', T.searchEmpty))
+      return
+    }
 
     if (rows.length === 0 && state.workspaces.length === 0) {
       var em = el('div', 'empty')
@@ -1660,8 +1807,13 @@
       if (ungrouped.items.length) groups.push(ungrouped)
       for (var gi = 0; gi < groups.length; gi++) {
         (function (g) {
+          // 搜索时零匹配的组整组不渲染（含空工作区与未分组桶）——结果页
+          // 只剩有匹配的组，不用数「这组为什么是空的」。
+          if (searching && !g.items.length) return
           var box = el('div', 'ws-group')
-          var folded = !!state.collapsed[g.key]
+          // 搜索覆盖折叠：用户明确在找东西，折叠组里的匹配行照样要出现；
+          // 清掉搜索词后回到原来的折叠状态（state.collapsed 未被改动）。
+          var folded = !searching && !!state.collapsed[g.key]
           // Collapsible group header, mirrors the official sidebar's fold UX:
           // chevron + name; while folded it also shows the session count.
           var head = el('button', 'ws-head')
@@ -1686,6 +1838,9 @@
           head.setAttribute('aria-expanded', folded ? 'false' : 'true')
           head.addEventListener('click', function () {
             if (headLp.wasFired()) return // long-press already opened the ws sheet
+            // 搜索结果页的组是强制展开的展示态：组头点击不改写折叠偏好，
+            // 清掉搜索词后回到用户原来的折叠状态。
+            if (searching) return
             if (state.collapsed[g.key]) delete state.collapsed[g.key]
             else state.collapsed[g.key] = true
             saveCollapsed()
@@ -1698,10 +1853,11 @@
             : { wasFired: function () { return false } }
           if (g.ws) attachRowMenuKey(head, function () { openWorkspaceSheet(g.ws) })
           box.appendChild(head)
-          if (!g.items.length && !folded) {
+          if (!searching && !g.items.length && !folded) {
             // Empty workspaces are visible since v2.5 (just-created ones must
             // not look lost) — a quiet hint instead of rows. While folded the
-            // hint is hidden too (the folded header's count badge is enough).
+            // hint is hidden too (the folded header's count badge is enough),
+            // and the search results page hides creation prompts entirely.
             box.appendChild(el('div', 'ws-empty-hint', T.wsEmpty))
             // B1 covers the common first screen too: workspace exists but no
             // sessions yet — the group hint alone is a dead end without the
@@ -1722,7 +1878,11 @@
               row.appendChild(el('span', 'dot' + (s.running ? ' run' : '')))
               var body = el('span', 'body')
               body.appendChild(el('div', 't', sessionTitle(s)))
-              var meta = relTime(s.updatedAt) + (s.running ? ' · ' + T.running : '')
+              // meta 尾缀与「运行中」同款：置顶档在时间后追加，读屏的可访问
+              // 名称随之逐段断开（标题、分隔、时间、运行中、置顶）。
+              var meta = relTime(s.updatedAt)
+                + (s.running ? ' · ' + T.running : '')
+                + (state.pinned[s.sessionId] ? ' · ' + T.pinnedMeta : '')
               body.appendChild(el('div', 'm', meta))
               row.appendChild(body)
               var go = el('span', 'go', '⋯')
@@ -1766,7 +1926,6 @@
       location.href = '/'
     })
     list.appendChild(dl)
-    app.appendChild(list)
     syncRunPulse()
   }
 
@@ -1780,6 +1939,9 @@
       var ids = (v && v.archivedSessionIds) || []
       state.archived = Object.create(null)
       for (var i = 0; i < ids.length; i++) state.archived[ids[i]] = true
+      // 与归档互斥：被归档的会话不再出现在列表里，置顶偏好不留陈旧项
+      // （列表面板与会话页菜单两条入口都汇到这里，一处清理覆盖两侧）。
+      pruneArchivedPins()
       toast(T.archived)
       if (state.view === 'list') renderList()
       else if (state.view === 'chat' && chat && chat.id === id) {
@@ -1798,6 +1960,13 @@
       // the actual session title stays as a secondary line for confirmation.
       sheet.appendChild(el('div', 'sheet-title', T.sessionActions))
       sheet.appendChild(el('div', 'ws-sub', sessionTitle(s)))
+      // 置顶在归档之前：高频低危动作在前，标签按当前状态切换（置顶 ⇄ 去顶）。
+      var pin = iconItem('sheet-item', pinIcon(), state.pinned[s.sessionId] ? T.unpin : T.pin)
+      pin.addEventListener('click', function () {
+        closeSheet()
+        togglePinSession(s.sessionId)
+      })
+      sheet.appendChild(pin)
       var ar = iconItem('sheet-item', archiveIcon(), T.archive)
       ar.addEventListener('click', function () {
         closeSheet()
@@ -1805,6 +1974,16 @@
       })
       sheet.appendChild(ar)
     }, T.sessionActions)
+  }
+
+  // 置顶共用路径：列表的会话操作面板与会话页菜单都走这里。列表页立即重排
+  // （置顶档浮到组顶）；会话页不动列表 DOM，返回列表时按同一偏好渲染。
+  function togglePinSession(/** @type {any} */ id) {
+    if (state.pinned[id]) delete state.pinned[id]
+    else state.pinned[id] = true
+    savePinned()
+    toast(state.pinned[id] ? T.pinDone : T.unpinDone)
+    if (state.view === 'list') renderList()
   }
 
   // ── workspace sheet (long-press group header): rename/delete ─
@@ -4056,6 +4235,8 @@
     var h = location.hash || '#/'
     var m = h.match(/^#\/s\/(.+)$/)
     if (m) {
+      // 离开列表：没落地的搜索焦点还原作废（回来时不该被抢焦点）。
+      pendingSearchSel = null
       state.view = 'chat'
       chat = /** @type {any} */ (null)
       openChat(decodeURIComponent(m[1]))

@@ -290,6 +290,10 @@ export interface AppState {
   workspaces: Workspace[]
   memberOf: Record<string, string>
   collapsed: Record<string, boolean>
+  /** Local pin preference: sessionId -> true (PIN_KEY, browser-only). */
+  pinned: Record<string, boolean>
+  /** In-page list search term; ephemeral, never persisted. */
+  searchQuery: string
   drafts: Record<string, string>
   view: 'list' | 'chat'
   wsReady: boolean

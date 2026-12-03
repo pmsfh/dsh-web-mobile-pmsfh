@@ -798,6 +798,308 @@ test('workspace headers expose a menu glyph for rename and delete; the ungrouped
   assert.deepEqual(app.errors, [])
 })
 
+test('the list search box filters rows by title, reports empty matches and keeps the input node', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+
+  const input = app.document.querySelector('.search-input')
+  assert.ok(input, 'the list page has a search input')
+  assert.equal(input.getAttribute('aria-label'), 'Search sessions')
+  input.focus()
+  input.value = 'alp'
+  input.dispatchEvent(new app.window.Event('input', { bubbles: true }))
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 1)
+  assert.equal(app.document.querySelector('.srow .t').textContent, 'Alpha')
+  // 输入路径只重建列表主体：搜索行节点保持原样，焦点与输入法组词不打断。
+  assert.equal(app.document.querySelector('.search-input'), input, 'the input node is reused')
+  assert.equal(app.document.activeElement, input)
+
+  input.value = 'zzz'
+  input.dispatchEvent(new app.window.Event('input', { bubbles: true }))
+  await waitFor(() => app.document.querySelector('.search-empty'))
+  assert.equal(app.document.querySelectorAll('.srow').length, 0)
+  assert.equal(app.document.querySelector('.search-empty').textContent, 'No matching sessions')
+
+  // 清空复原：组结构回到全量，提示行消失。
+  input.value = ''
+  input.dispatchEvent(new app.window.Event('input', { bubbles: true }))
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  assert.ok(!app.document.querySelector('.search-empty'))
+  assert.deepEqual(app.errors, [])
+})
+
+test('search matches inside folded groups and hides groups without matches', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+
+  // 先折叠 W One：折叠态的行还在 DOM 里（display:none 隐藏），组头带计数。
+  app.document.querySelector('.ws-head').click()
+  await waitFor(() => app.document.querySelector('.ws-group.folded'))
+  assert.ok(app.document.querySelector('.ws-count'), 'folded header shows the session count')
+
+  // 搜索覆盖折叠：折叠组里的匹配行照样出现，折叠态的计数徽标不渲染；
+  // state.collapsed 没被改动，清掉搜索词后回到折叠态。
+  const input = app.document.querySelector('.search-input')
+  input.value = 'beta'
+  input.dispatchEvent(new app.window.Event('input', { bubbles: true }))
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 1)
+  assert.equal(app.document.querySelector('.srow .t').textContent, 'Beta')
+  assert.ok(!app.document.querySelector('.ws-group.folded'), 'search overrides the fold')
+  assert.ok(!app.document.querySelector('.ws-count'))
+
+  // 零匹配的组整组隐藏：空工作区（Empty）与未分组桶（Loose 不匹配）都不渲染。
+  const heads = [...app.document.querySelectorAll('.ws-head')].map((node) => node.textContent)
+  assert.equal(heads.length, 1)
+  assert.ok(heads[0].includes('W One'))
+  assert.ok(!heads.some((text) => text.includes('Empty')))
+
+  input.value = ''
+  input.dispatchEvent(new app.window.Event('input', { bubbles: true }))
+  await waitFor(() => app.document.querySelector('.ws-group.folded'))
+  assert.equal(app.document.querySelectorAll('.srow').length, 3)
+  assert.deepEqual(app.errors, [])
+})
+
+test('search-mode group header clicks leave the fold preference untouched', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+
+  // 折叠 W One → 搜索 beta → 搜索态点组头是空操作 → 清空后仍折叠。
+  app.document.querySelector('.ws-head').click()
+  await waitFor(() => app.document.querySelector('.ws-group.folded'))
+
+  const input = app.document.querySelector('.search-input')
+  input.value = 'beta'
+  input.dispatchEvent(new app.window.Event('input', { bubbles: true }))
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 1)
+  assert.ok(!app.document.querySelector('.ws-group.folded'), 'search expands folded groups')
+  assert.equal(app.document.querySelector('.ws-head').getAttribute('aria-expanded'), 'true')
+
+  // 搜索态的组头点击不改写折叠偏好，也不触发整页重渲染。
+  const headBefore = app.document.querySelector('.ws-head')
+  headBefore.click()
+  assert.equal(app.document.querySelector('.ws-head'), headBefore, 'no re-render in search mode')
+
+  input.value = ''
+  input.dispatchEvent(new app.window.Event('input', { bubbles: true }))
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await waitFor(() => app.document.querySelector('.ws-group.folded'))
+  assert.deepEqual(JSON.parse(app.window.localStorage.getItem('dsh-web-mobile-pmsfh:collapsed')), ['w1'])
+  assert.deepEqual(app.errors, [])
+})
+
+test('a background refresh restores the search input focus and selection', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+
+  const input = app.document.querySelector('.search-input')
+  input.focus()
+  input.value = 'alp'
+  input.setSelectionRange(1, 2)
+  // 后台 mux 活性事件：整页重建后焦点与选区还回搜索框，输入不被打断。
+  app.window.__dshwm.dispatch('api-session/activity', null)
+  await waitFor(() => {
+    const node = app.document.querySelector('.search-input')
+    return node && node !== input && app.document.activeElement === node
+  }, 3000)
+  const rebuilt = app.document.querySelector('.search-input')
+  assert.notEqual(rebuilt, input, 'the page was rebuilt by the refresh')
+  assert.equal(rebuilt.value, 'alp', 'the typed value survives the rebuild')
+  assert.equal(rebuilt.selectionStart, 1, 'the selection start is restored')
+  assert.equal(rebuilt.selectionEnd, 2, 'the selection end is restored')
+  assert.deepEqual(app.errors, [])
+})
+
+test('a reconnect baseline frame restores the search input focus and selection', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+
+  const input = app.document.querySelector('.search-input')
+  input.focus()
+  input.value = 'alp'
+  input.setSelectionRange(1, 2)
+  // 重连重基线：baseline 帧在列表页直渲染（不经 loadList），与后台刷新
+  // 共用焦点保护——重连时正在输入不被打断。
+  app.ws.emit('ws', { type: 'baseline', value: { items: WORKSPACES, archivedSessionIds: ARCHIVED } })
+  await waitFor(() => {
+    const node = app.document.querySelector('.search-input')
+    return node && node !== input && app.document.activeElement === node
+  }, 3000)
+  const rebuilt = app.document.querySelector('.search-input')
+  assert.notEqual(rebuilt, input, 'the page was rebuilt by the baseline frame')
+  assert.equal(rebuilt.value, 'alp', 'the typed value survives the rebuild')
+  assert.equal(rebuilt.selectionStart, 1, 'the selection start is restored')
+  assert.equal(rebuilt.selectionEnd, 2, 'the selection end is restored')
+  assert.deepEqual(app.errors, [])
+})
+
+test('returning from a chat keeps the search filter', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+
+  const input = app.document.querySelector('.search-input')
+  input.value = 'alp'
+  input.dispatchEvent(new app.window.Event('input', { bubbles: true }))
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 1)
+
+  await openChat(app)
+  emitSnapshot(app, [])
+  await waitFor(() => app.document.querySelector('.c-input'))
+
+  // 返回列表：搜索词保留，列表继续按它过滤（有意行为，文档与此一致）。
+  app.window.history.replaceState(null, '', '#/')
+  app.window.dispatchEvent(new app.window.Event('hashchange'))
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 1)
+  const back = app.document.querySelector('.search-input')
+  assert.ok(back, 'the list page has the search row again')
+  assert.equal(back.value, 'alp', 'the search query survives the round trip')
+  assert.equal(app.document.querySelector('.srow .t').textContent, 'Alpha')
+  assert.deepEqual(app.errors, [])
+})
+
+test('pinning floats a session above its group, marks the meta line and persists', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+
+  // 组内原序按最近更新：Alpha(100) 在 Beta(90) 前，Loose 在未分组桶。
+  const titles = () => [...app.document.querySelectorAll('.srow .t')].map((node) => node.textContent)
+  assert.deepEqual(titles(), ['Alpha', 'Beta', 'Loose'])
+
+  // ⋯ 打开 Beta 的会话操作面板 → 置顶项带图标，点击后面板关闭、行浮到组顶。
+  const betaRow = [...app.document.querySelectorAll('.srow')]
+    .find((node) => node.querySelector('.t').textContent === 'Beta')
+  betaRow.querySelector('.go').click()
+  await waitFor(() => app.document.querySelector('.sheet-title'))
+  const pin = [...app.document.querySelectorAll('.sheet .sheet-item')]
+    .find((node) => node.textContent.includes('Pin to top'))
+  assert.ok(pin, 'the sheet offers a pin item')
+  assert.ok(pin.querySelector('svg'))
+  assert.equal(pin.querySelector('svg').getAttribute('aria-hidden'), 'true')
+  pin.click()
+  await waitFor(() => !app.document.querySelector('.sheet'))
+
+  assert.deepEqual(titles(), ['Beta', 'Alpha', 'Loose'])
+  const betaRow2 = [...app.document.querySelectorAll('.srow')]
+    .find((node) => node.querySelector('.t').textContent === 'Beta')
+  assert.ok(betaRow2.querySelector('.m').textContent.includes('Pinned'), 'meta says Pinned')
+  assert.ok((betaRow2.getAttribute('aria-label') || '').includes('Pinned'), 'accessible name follows the meta')
+  assert.deepEqual(JSON.parse(app.window.localStorage.getItem('dsh-web-mobile-pmsfh:pinned')), ['s2'])
+  assert.deepEqual(app.errors, [])
+})
+
+test('the pin preference loads from storage and unpinning restores the recency order', async (t) => {
+  const app = createApp({ storage: { 'dsh-web-mobile-pmsfh:pinned': JSON.stringify(['s2']) } })
+  t.after(() => app.dom.window.close())
+  // 读档路径：启动时 s2 已置顶，首屏直接浮到组顶。
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  const titles = () => [...app.document.querySelectorAll('.srow .t')].map((node) => node.textContent)
+  assert.deepEqual(titles(), ['Beta', 'Alpha', 'Loose'])
+
+  // 已置顶会话的面板标签是「去顶」，点击复原最近更新序并清掉落盘。
+  const betaRow = [...app.document.querySelectorAll('.srow')]
+    .find((node) => node.querySelector('.t').textContent === 'Beta')
+  betaRow.querySelector('.go').click()
+  await waitFor(() => app.document.querySelector('.sheet-title'))
+  const unpin = [...app.document.querySelectorAll('.sheet .sheet-item')]
+    .find((node) => node.textContent.includes('Unpin'))
+  assert.ok(unpin, 'a pinned session offers Unpin')
+  unpin.click()
+  await waitFor(() => !app.document.querySelector('.sheet'))
+
+  await waitFor(() => titles()[0] === 'Alpha')
+  assert.deepEqual(titles(), ['Alpha', 'Beta', 'Loose'])
+  const betaRow2 = [...app.document.querySelectorAll('.srow')]
+    .find((node) => node.querySelector('.t').textContent === 'Beta')
+  assert.ok(!betaRow2.querySelector('.m').textContent.includes('Pinned'))
+  assert.deepEqual(JSON.parse(app.window.localStorage.getItem('dsh-web-mobile-pmsfh:pinned')), [])
+  assert.deepEqual(app.errors, [])
+})
+
+test('archiving a pinned session clears its pin (mutual exclusion)', async (t) => {
+  // 回包整体替换归档集：带上基线里已归档的 s5，避免把它洗回列表。
+  const app = createApp({ rpc: { '/api/workspace/archiveSession': () => ({ archivedSessionIds: ['s2', 's5'] }) } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+
+  // 先置顶 Beta（Beta 浮到组顶、落盘），再从同一个面板归档它。
+  const betaRow = [...app.document.querySelectorAll('.srow')]
+    .find((node) => node.querySelector('.t').textContent === 'Beta')
+  betaRow.querySelector('.go').click()
+  await waitFor(() => app.document.querySelector('.sheet-title'))
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')]
+    .find((node) => node.textContent.includes('Pin to top')).click()
+  await waitFor(() => !app.document.querySelector('.sheet'))
+  await waitFor(() => app.document.querySelectorAll('.srow .t')[0].textContent === 'Beta')
+  assert.deepEqual(JSON.parse(app.window.localStorage.getItem('dsh-web-mobile-pmsfh:pinned')), ['s2'])
+
+  const betaRow2 = [...app.document.querySelectorAll('.srow')]
+    .find((node) => node.querySelector('.t').textContent === 'Beta')
+  betaRow2.querySelector('.go').click()
+  await waitFor(() => app.document.querySelector('.sheet-title'))
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')]
+    .find((node) => node.textContent.includes('Archive this session')).click()
+  await waitFor(() => !app.document.querySelector('.sheet'))
+
+  // 行随归档消失，置顶偏好不留陈旧项。
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 2)
+  const titles = [...app.document.querySelectorAll('.srow .t')].map((node) => node.textContent)
+  assert.ok(!titles.includes('Beta'))
+  assert.deepEqual(JSON.parse(app.window.localStorage.getItem('dsh-web-mobile-pmsfh:pinned')), [])
+  assert.deepEqual(app.errors, [])
+})
+
+test('server archive updates prune stale pins and persist the cleanup', async (t) => {
+  // s5 在启动基线里已归档：读档的置顶偏好先被清理陈旧项并落盘（只剩 s2）；
+  // 随后服务端 archived 帧再归档 s2（另一台设备归档的），同样清理并落盘。
+  const app = createApp({
+    storage: { 'dsh-web-mobile-pmsfh:pinned': JSON.stringify(['s2', 's5']) },
+  })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  assert.deepEqual(JSON.parse(app.window.localStorage.getItem('dsh-web-mobile-pmsfh:pinned')), ['s2'])
+
+  const titles = () => [...app.document.querySelectorAll('.srow .t')].map((node) => node.textContent)
+  app.ws.emit('ws', { type: 'archived', archivedSessionIds: ['s2', 's5'] })
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 2)
+  assert.ok(!titles().includes('Beta'), 'the newly archived session leaves the list')
+  assert.deepEqual(JSON.parse(app.window.localStorage.getItem('dsh-web-mobile-pmsfh:pinned')), [])
+  assert.deepEqual(app.errors, [])
+})
+
+test('the chat page menu pins the open session and the list reflects it', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  emitSnapshot(app, [])
+  await waitFor(() => app.document.querySelector('.c-input'))
+
+  app.document.querySelector('.hd button[aria-label="More"]').click()
+  await waitFor(() => app.document.querySelector('.sheet .si-row'))
+  const rows = [...app.document.querySelectorAll('.sheet .sheet-item')]
+  assert.ok(rows[2].textContent.includes('Pin to top'), 'the chat menu pins the open session')
+  rows[2].click()
+  await waitFor(() => !app.document.querySelector('.sheet'))
+  assert.equal(app.window.location.hash, '#/s/s1', 'pinning stays in the chat')
+
+  // 回到列表：置顶已生效——Alpha 本就最新，改验落盘与 meta 标识。
+  app.window.history.replaceState(null, '', '#/')
+  app.window.dispatchEvent(new app.window.Event('hashchange'))
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  const alphaRow = [...app.document.querySelectorAll('.srow')]
+    .find((node) => node.querySelector('.t').textContent === 'Alpha')
+  assert.ok(alphaRow.querySelector('.m').textContent.includes('Pinned'))
+  assert.deepEqual(JSON.parse(app.window.localStorage.getItem('dsh-web-mobile-pmsfh:pinned')), ['s1'])
+  assert.deepEqual(app.errors, [])
+})
+
 test('the session page menu archives the open session and returns to the list', async (t) => {
   const app = createApp({ rpc: { '/api/workspace/archiveSession': () => ({ archivedSessionIds: ['s1', 's5'] }) } })
   t.after(() => app.dom.window.close())
@@ -814,15 +1116,18 @@ test('the session page menu archives the open session and returns to the list', 
   await waitFor(() => app.document.querySelector('.sheet .si-row'))
   assert.equal(app.document.querySelector('.sheet').getAttribute('aria-label'), 'More')
   assert.equal(app.document.querySelector('.sheet-title').textContent, 'More')
-  // 会话页菜单比列表页多一行「归档此会话」，紧挨退出登录之前；列表页没有
-  // 当前会话，那一侧仍只有三行（既有用例守住）。
+  // 会话页菜单比列表页多两行会话操作——「置顶」与「归档此会话」，紧挨退
+  // 出登录之前；列表页没有当前会话，那一侧仍只有三行（既有用例守住）。
   const rows = [...app.document.querySelectorAll('.sheet .sheet-item')]
-  assert.equal(rows.length, 4)
-  assert.ok(rows[2].textContent.includes('Archive this session'))
+  assert.equal(rows.length, 5)
+  assert.ok(rows[2].textContent.includes('Pin to top'))
   assert.ok(rows[2].querySelector('svg'))
   assert.equal(rows[2].querySelector('svg').getAttribute('aria-hidden'), 'true')
+  assert.ok(rows[3].textContent.includes('Archive this session'))
+  assert.ok(rows[3].querySelector('svg'))
+  assert.equal(rows[3].querySelector('svg').getAttribute('aria-hidden'), 'true')
 
-  rows[2].click()
+  rows[3].click()
   await waitFor(() => !app.document.querySelector('.sheet'))
   // 归档的是当前会话：面板关掉后退回列表，Alpha 消失、Beta 与未分组仍在。
   await waitFor(() => app.document.querySelector('.ws-head'), 3000)
@@ -854,8 +1159,8 @@ test('archiving a deep-linked session replaces the route back to the list withou
   app.document.querySelector('.hd button[aria-label="More"]').click()
   await waitFor(() => app.document.querySelector('.sheet .si-row'))
   const rows = [...app.document.querySelectorAll('.sheet .sheet-item')]
-  assert.equal(rows.length, 4)
-  rows[2].click()
+  assert.equal(rows.length, 5)
+  rows[3].click()
   await waitFor(() => app.document.querySelector('.ws-head'), 3000)
   assert.equal(backs.length, 0, 'archiving must not call history.back')
   assert.equal(app.window.location.hash, '#/')

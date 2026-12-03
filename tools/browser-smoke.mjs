@@ -18,6 +18,7 @@ const MOBILE_ROOT = fileURLToPath(new URL('../mobile/', import.meta.url))
 const APP_SOURCE = fs.readFileSync(path.join(MOBILE_ROOT, 'app.js'), 'utf8')
 const HAS_SVG_ICONS = APP_SOURCE.includes('function paperclipIcon')
 const HAS_ROW_ARIA = APP_SOURCE.includes("row.setAttribute('aria-label'")
+const HAS_SEARCH = APP_SOURCE.includes("el('input', 'search-input')")
 const HAS_THINKING = APP_SOURCE.includes('function refreshThinking')
 const MOUNT = '/dsh-web-mobile-pmsfh/'
 const results = []
@@ -238,6 +239,37 @@ async function runCase(browser, base, { label, viewport, scheme, empty = false }
         glyph.go ? `${glyph.go.w.toFixed(1)}×${glyph.go.h.toFixed(1)}` : 'missing')
       check(`${label} 工作区⋯命中区`, !!glyph.ws && glyph.ws.h >= 43.5 && glyph.ws.w >= 30 && glyph.ws.w <= 38,
         glyph.ws ? `${glyph.ws.w.toFixed(1)}×${glyph.ws.h.toFixed(1)}` : 'missing')
+    }
+
+    if (HAS_SEARCH && !empty) {
+      // 搜索框：固定一行、触控高度达标，输入即过滤、清空复原。
+      const search = page.locator('.search-input')
+      check(`${label} 搜索框`, await search.count() === 1)
+      const searchBox = await page.evaluate(() => document.querySelector('.search-input').getBoundingClientRect().height)
+      check(`${label} 搜索框触控高度`, searchBox >= 43.5, `${searchBox.toFixed(1)}px`)
+      await search.fill('alp')
+      await page.waitForFunction(() => document.querySelectorAll('.srow').length === 1)
+      check(`${label} 搜索过滤`, await page.locator('.srow').filter({ hasText: 'Alpha' }).count() === 1, 'alp → Alpha')
+      await search.fill('')
+      await page.waitForFunction(() => document.querySelectorAll('.srow').length === 2)
+      check(`${label} 搜索清空复原`, true, '两行复原')
+      // 置顶：把较旧的 Alpha 钉到组顶再去顶复原；meta 标识与落盘跟随。
+      await page.locator('.srow').filter({ hasText: 'Alpha' }).locator('.go').click()
+      await page.waitForSelector('.sheet', { timeout: 5000 })
+      await page.locator('.sheet .sheet-item').filter({ hasText: '置顶' }).click()
+      await page.waitForSelector('.sheet', { state: 'detached', timeout: 5000 })
+      const first = await page.evaluate(() => document.querySelector('.srow .t').textContent)
+      check(`${label} 置顶排序`, first === 'Alpha', `首行 ${first}`)
+      const meta = await page.evaluate(() => document.querySelector('.srow .m').textContent)
+      check(`${label} 置顶标识`, meta.includes('置顶'), meta)
+      const stored = await page.evaluate(() => localStorage.getItem('dsh-web-mobile-pmsfh:pinned'))
+      check(`${label} 置顶落盘`, stored === JSON.stringify(['s1']), stored || '(空)')
+      await page.locator('.srow').filter({ hasText: 'Alpha' }).locator('.go').click()
+      await page.waitForSelector('.sheet', { timeout: 5000 })
+      await page.locator('.sheet .sheet-item').filter({ hasText: '去顶' }).click()
+      await page.waitForSelector('.sheet', { state: 'detached', timeout: 5000 })
+      const first2 = await page.evaluate(() => document.querySelector('.srow .t').textContent)
+      check(`${label} 去顶复原`, first2 === 'Beta', `首行 ${first2}`)
     }
 
     if (empty) {

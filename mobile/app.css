@@ -112,7 +112,6 @@ html, body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.hd .sub { flex: none; font-size: 11px; color: var(--text3); }
 .hd button {
   flex: none;
   display: flex;
@@ -209,7 +208,7 @@ html, body {
   height: auto;
   padding: 3px 8px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1.4;
   animation: none;
@@ -303,7 +302,9 @@ html, body {
   border-radius: 9px;
   background: var(--surface);
   border: 1px solid var(--border);
-  font-size: 11px;
+  /* O9: the session count is informational, not decoration — 11px sat
+     below the 12px floor the rest of the chrome already keeps. */
+  font-size: 12px;
   color: var(--text3);
   line-height: 17px;
 }
@@ -470,7 +471,9 @@ html, body {
   margin: 18px auto 6px;
   text-align: center;
   color: var(--text3);
-  font-size: 11px;
+  /* O9: in-chat time anchors are reference points — 12px, same as the
+     timestamp chip below. */
+  font-size: 12px;
   user-select: none;
 }
 .msg.user .mt {
@@ -479,7 +482,9 @@ html, body {
   text-align: right;
   /* D4: full-opacity white on --bubble-user measures 5.2:1 (light) and
      5.9:1 (dark) — the old 10px/opacity .75 sat around 3:1 */
-  font-size: 11px;
+  /* O9: 11px was the smallest text on the page; 12px matches the time
+     separators and keeps the timestamp readable at arm's length. */
+  font-size: 12px;
   font-weight: 400;
   opacity: 1;
 }
@@ -511,7 +516,7 @@ html, body {
 .jump-down.on { display: block; }
 .stopped {
   margin-top: 6px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text3);
 }
 
@@ -732,7 +737,7 @@ details.reasoning[open] summary::before { content: '▾ '; }
   border-radius: 999px;
   background: var(--accent-weak);
   color: var(--accent);
-  font-size: 11px;
+  font-size: 12px;
 }
 .c-attach-row {
   display: flex;
@@ -852,17 +857,34 @@ details.reasoning[open] summary::before { content: '▾ '; }
   border-radius: 16px 16px 0 0;
   background: var(--surface);
   animation: sheet-in 0.2s ease-out;
+  /* O1: the drag-to-dismiss handle moves the sheet inline; this transition
+     only drives the snap-back below the threshold and the closing slide. */
+  transition: transform 0.2s ease;
   overflow: hidden;
 }
 .sheet:focus { outline: none; }
-/* C1: grabber strip; content re-renders stay inside .sheet-content */
+/* C1: grabber strip; content re-renders stay inside .sheet-content.
+   O1: the strip now doubles as the drag-to-dismiss handle — the 4px visual
+   bar is drawn by ::after so the hit zone can be the full 44px strip height
+   (touch-target floor), and touch-action: none keeps the gesture from being
+   hijacked by page scrolling. */
 .sheet-grabber {
+  position: relative;
   flex: none;
+  height: 44px;
+  cursor: grab;
+  touch-action: none;
+}
+.sheet-grabber::after {
+  content: '';
+  position: absolute;
+  top: 8px;
+  left: 50%;
   width: 36px;
   height: 4px;
+  transform: translateX(-50%);
   border-radius: 2px;
   background: var(--text3);
-  margin: 8px auto 6px;
 }
 /* C1: explicit, labelled close control (grabber is decorative; Esc is
    keyboard-only) — top-right 44px hit area, survives content re-renders.

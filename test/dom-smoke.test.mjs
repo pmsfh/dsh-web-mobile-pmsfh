@@ -2400,3 +2400,126 @@ test('assistant messages go full-width without bubble chrome; the 88% cap is use
   assert.ok(cssSource.includes('scrollbar-color: var(--text3) transparent'), 'Firefox scrollbar-color syncs the same text3 token')
   assert.deepEqual(app.errors, [])
 })
+
+test('dragging the sheet grabber follows the finger, snaps back below the threshold and closes past it', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+
+  const row = [...app.document.querySelectorAll('.srow')]
+    .find((node) => node.querySelector('.t').textContent === 'Alpha')
+  row.querySelector('.go').click()
+  await waitFor(() => app.document.querySelector('.sheet'))
+
+  const grabber = app.document.querySelector('.sheet-grabber')
+  const box = app.document.querySelector('.sheet')
+  assert.ok(grabber && box, 'bottom sheets carry a grabber strip')
+
+  // 开场保护：面板挂壳后的前 500ms 不接受拖拽起点。自动弹出的面板（审批、
+  // 待处理列表、提问卡）把手正好落在手指下，开壳手势的尾巴不得把尚未应答
+  // 的面板拖走——同一宽限窗先例是行面板对遮罩点击的 500ms 保护。
+  grabber.dispatchEvent(new app.window.PointerEvent('pointerdown', { pointerId: 9, clientY: 500, bubbles: true }))
+  grabber.dispatchEvent(new app.window.PointerEvent('pointermove', { pointerId: 9, clientY: 630, bubbles: true }))
+  assert.equal(box.style.transform, '', 'a drag starting inside the 500ms grace window is ignored')
+  assert.ok(app.document.querySelector('.sheet'), 'and the sheet stays open')
+  grabber.dispatchEvent(new app.window.PointerEvent('pointerup', { pointerId: 9, clientY: 630, bubbles: true }))
+  await sleep(520)
+
+  // 短拖：跟手位移（无过渡），松手弹回、面板仍在。
+  grabber.dispatchEvent(new app.window.PointerEvent('pointerdown', { pointerId: 1, clientY: 500, bubbles: true }))
+  grabber.dispatchEvent(new app.window.PointerEvent('pointermove', { pointerId: 1, clientY: 540, bubbles: true }))
+  assert.equal(box.style.transform, 'translateY(40px)', 'the sheet follows the finger')
+  assert.equal(box.style.transition, 'none', 'following moves without a transition')
+  grabber.dispatchEvent(new app.window.PointerEvent('pointerup', { pointerId: 1, clientY: 540, bubbles: true }))
+  assert.equal(box.style.transform, '', 'a short drag snaps back')
+  assert.equal(box.style.transition, '', 'the snap-back rides the stylesheet transition')
+  assert.ok(app.document.querySelector('.sheet'), 'and the sheet stays open')
+
+  // 拖过 96px 阈值：先下滑出（0.2s 过渡），动画播完才真正卸载。
+  grabber.dispatchEvent(new app.window.PointerEvent('pointerdown', { pointerId: 2, clientY: 500, bubbles: true }))
+  grabber.dispatchEvent(new app.window.PointerEvent('pointermove', { pointerId: 2, clientY: 630, bubbles: true }))
+  grabber.dispatchEvent(new app.window.PointerEvent('pointerup', { pointerId: 2, clientY: 630, bubbles: true }))
+  assert.equal(box.style.transform, 'translateY(100%)', 'past the threshold the sheet slides out')
+  await waitFor(() => !app.document.querySelector('.sheet'), 1000)
+  assert.deepEqual(app.errors, [])
+})
+
+test('Enter sends on fine pointers; shift, IME composition and coarse pointers keep the newline', async (t) => {
+  const app = createApp({ rpc: { '/api/session/prompt': () => ({}) } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  emitSnapshot(app, [])
+  await waitFor(() => app.document.querySelector('.c-input'))
+  await waitFor(() => app.calls.some((c) => c.path.endsWith('/api/session/modelCatalog')))
+  await sleep(120)
+
+  const input = app.document.querySelector('.c-input')
+  const sent = () => app.calls.filter((c) => c.path.endsWith('/api/session/prompt')).length
+  // 桩 matchMedia：jsdom 不求值媒体查询，按查询串给 matches（风格同 reduced-motion 用例）。
+  const fine = (on) => {
+    app.window.matchMedia = (q) => ({ matches: on && q.includes('pointer: fine'), media: q, addEventListener() {}, removeEventListener() {} })
+  }
+  fine(true)
+
+  input.value = 'enter sends'
+  input.dispatchEvent(new app.window.Event('input', { bubbles: true }))
+  input.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  await waitFor(() => sent() === 1)
+  assert.equal(input.value, '', 'the composer clears like the send button')
+
+  // Shift+Enter：换行不发。
+  input.value = 'not yet'
+  input.dispatchEvent(new app.window.Event('input', { bubbles: true }))
+  input.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true }))
+  await sleep(60)
+  assert.equal(sent(), 1, 'Shift+Enter keeps the newline')
+  assert.equal(input.value, 'not yet')
+
+  // IME 组合中的 Enter 是选词。
+  const ime = new app.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
+  Object.defineProperty(ime, 'isComposing', { value: true })
+  input.dispatchEvent(ime)
+  await sleep(60)
+  assert.equal(sent(), 1, 'Enter inside an IME composition does not send')
+  assert.equal(input.value, 'not yet')
+
+  // 触屏（coarse pointer）保持系统换行行为。
+  fine(false)
+  input.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  await sleep(60)
+  assert.equal(sent(), 1, 'a coarse pointer keeps Enter as newline')
+  assert.equal(input.value, 'not yet')
+  assert.deepEqual(app.errors, [])
+})
+
+test('timestamps, the session count and every remaining label read at 12px, not the old 11px', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+
+  // 折叠组头出现计数徽标；会话页替换掉列表 DOM，徽标的样式先在列表页取。
+  app.document.querySelector('.ws-head').click()
+  await waitFor(() => app.document.querySelector('.ws-count'))
+  const countPx = app.window.getComputedStyle(app.document.querySelector('.ws-count')).fontSize
+
+  await openChat(app)
+  const day = 24 * 60 * 60 * 1000
+  const now = Date.now()
+  emitSnapshot(app, [
+    { event: { seq: 1, type: 'user/message', time: now - day, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'yesterday' }] } } },
+    { event: { seq: 2, type: 'user/message', time: now, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'today' }] } } },
+  ])
+  await waitFor(() => app.document.querySelectorAll('.msg.user').length === 2)
+  await waitFor(() => app.document.querySelector('.tsep'))
+
+  const px = (n) => app.window.getComputedStyle(n).fontSize
+  assert.equal(countPx, '12px', 'the session count badge')
+  assert.equal(px(app.document.querySelector('.msg.user .mt')), '12px', 'the user message timestamp')
+  assert.equal(px(app.document.querySelector('.tsep')), '12px', 'the in-chat time anchor')
+  // 三处收尾（连接状态、中止提示、排队徽标）也提到 12px 后，样式表剥掉注释
+  // 就不该再有任何 11px 字号——哪天 11px 回潮，这里直接挂红。
+  assert.ok(!cssSource.replace(/\/\*[\s\S]*?\*\//g, '').includes('font-size: 11px'),
+    'no 11px text remains anywhere in the stylesheet')
+  assert.deepEqual(app.errors, [])
+})

@@ -62,10 +62,12 @@ official code.
   choice was made in the settings sheet, where "Language" switches between
   中文 and English and saves it on the device (the page reloads to apply);
   light and dark follow
-  the system; the composer rides above the soft keyboard; overlays share one
+  the system; the composer rides above the soft keyboard, and with a mouse or
+  trackpad Enter sends while Shift+Enter breaks the line; overlays share one
   focus scheme — the background is not interactive while open, Tab and Esc are
   bounded, focus returns to where it was on close, bottom sheets carry a top
-  grabber with an explicit close button, and dialogs are named after their
+  grabber that can be dragged down to dismiss, with an explicit close button
+  alongside, and dialogs are named after their
   panel titles; the header connection indicator becomes a text pill while
   connecting or disconnected; "Open desktop
   version" at the bottom of the list applies to this browsing session only,

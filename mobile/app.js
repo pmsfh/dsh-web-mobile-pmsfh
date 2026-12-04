@@ -1672,6 +1672,55 @@
     return { wasFired: function () { return fired } }
   }
 
+  // O1: the grabber strip only *looked* draggable — now it is. Follow the
+  // finger downward; past the 96px threshold a release closes with the same
+  // slide-out, below it the sheet snaps back up. The strip stays aria-hidden:
+  // keyboard and screen readers close via the ✕ button and Esc, this is a
+  // pointer-only enhancement.
+  /** @param {any} box @param {() => void} onClose */
+  function attachDragDismiss(box, onClose) {
+    var handle = box.querySelector('.sheet-grabber')
+    if (!handle) return
+    // Auto-opened shells (approval prompts, the pending list, question cards)
+    // mount with the grabber right under the finger; ignore pointerdown for
+    // the first 500ms so the tail of the opening gesture cannot start a drag
+    // and dismiss an unanswered panel — the same grace window the row sheet
+    // already applies to mask clicks.
+    var mountedAt = Date.now()
+    /** @type {any} active pointer id, null while no finger is down */
+    var pid = null
+    var sy = 0
+    var dy = 0
+    handle.addEventListener('pointerdown', function (/** @type {any} */ ev) {
+      if (pid !== null) return
+      if (Date.now() - mountedAt < 500) return
+      pid = ev.pointerId
+      sy = ev.clientY
+      dy = 0
+      box.style.transition = 'none'
+      try { handle.setPointerCapture(ev.pointerId) } catch (/** @type {any} */ e) { /* capture is best-effort */ }
+    })
+    handle.addEventListener('pointermove', function (/** @type {any} */ ev) {
+      if (ev.pointerId !== pid) return
+      dy = Math.max(0, ev.clientY - sy)
+      box.style.transform = 'translateY(' + dy + 'px)'
+    })
+    var end = function (/** @type {any} */ ev) {
+      if (ev.pointerId !== pid) return
+      pid = null
+      box.style.transition = ''
+      if (dy >= 96) {
+        box.style.transform = 'translateY(100%)'
+        setTimeout(onClose, 220) // let the slide-out play before unmounting
+      } else {
+        box.style.transform = ''
+      }
+      dy = 0
+    }
+    handle.addEventListener('pointerup', end)
+    handle.addEventListener('pointercancel', end)
+  }
+
   // 键盘与读屏的等价入口：聚焦行后按「菜单键」或 Shift+F10 打开同一个操作面板
   // （长按仍是触屏路径）。
   /** @param {any} node @param {() => void} open */
@@ -3087,6 +3136,13 @@
     if (opts.label) box.setAttribute('aria-label', asString(opts.label))
     box.tabIndex = -1
     var shell = { mask: mask, box: box, content: content, prevFocus: prevFocus, onClose: opts.onClose || null, onEscape: opts.onEscape || null }
+    // O1: the grabber strip is a drag-to-dismiss handle; it closes through
+    // the same semantics as the ✕ button and the mask tap (custom onClose
+    // first, plain unmount otherwise).
+    attachDragDismiss(box, function () {
+      if (shell.onClose) shell.onClose()
+      else modalClose(mask)
+    })
     if (opts.maskClose !== false) {
       mask.addEventListener('click', function (/** @type {any} */ ev) {
         if (ev.target !== mask) return
@@ -3307,15 +3363,9 @@
 
     var sendBtn = el('button', 'c-send', '↑')
     sendBtn.disabled = true
-    sendBtn.addEventListener('click', function () {
-      if (chat && chat.running) {
-        rpc('session.cancel', { sessionId: sessionId }).catch(function (e) {
-          console.error('[cancel]', e)
-          // 停止失败必须可见：用户以为停了，实际还在跑。超时已有统一提示。
-          if (!isRpcTimeout(e)) toast(T.stopFail)
-        })
-        return
-      }
+    // O2: the tap path and the desktop Enter path share one sender, so the
+    // draft clear, attachment flush and queueing can never fork between them.
+    function sendComposerMessage() {
       var text = input.value.trim()
       var atts = attachList(sessionId)
       if (!text && !atts.length) return
@@ -3354,6 +3404,30 @@
         }
       })
       paintComposer()
+    }
+    sendBtn.addEventListener('click', function () {
+      if (chat && chat.running) {
+        rpc('session.cancel', { sessionId: sessionId }).catch(function (e) {
+          console.error('[cancel]', e)
+          // 停止失败必须可见：用户以为停了，实际还在跑。超时已有统一提示。
+          if (!isRpcTimeout(e)) toast(T.stopFail)
+        })
+        return
+      }
+      sendComposerMessage()
+    })
+    // O2: desktop keyboards get Enter-to-send. pointer: fine splits the
+    // mouse/trackpad world from touch screens, whose virtual keyboards keep
+    // Enter as newline; Shift+Enter stays a newline everywhere, Enter inside
+    // an IME composition picks a candidate rather than sends, and while a
+    // reply runs the send button is a stop button, so Enter does nothing.
+    input.addEventListener('keydown', function (/** @type {any} */ ev) {
+      if (ev.key !== 'Enter' || ev.shiftKey || ev.isComposing) return
+      var mq = window.matchMedia && window.matchMedia('(pointer: fine)')
+      if (!mq || !mq.matches) return
+      ev.preventDefault()
+      if (chat && chat.running) return
+      sendComposerMessage()
     })
 
     row.appendChild(attachBtn)

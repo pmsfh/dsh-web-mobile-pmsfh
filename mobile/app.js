@@ -416,90 +416,103 @@
   // ── RPC layer ───────────────────────────────────────────────
   // rc.1: endpoint = <namespace>/<method>; payload always {args:{named}}.
   // Call sites keep the rc.2-era names/args; this table translates.
-  /** Fresh client-side id for one unary RPC or composer message. @returns {string} */
-  function rpcId() {
-    if (crypto.randomUUID) return crypto.randomUUID()
-    return 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10)
-  }
+  // 收拢为 Rpc 命名空间：端点表、两个包装函数、默认超时与 rpc / isRpcTimeout 只在
+  // 这一层互相引用，体内保持裸名；外部调用点一律走 Rpc.<名字>。
+  // 导出表只留外部真用到的四个：rpc、isRpcTimeout、rpcId、UPLOAD_TIMEOUT_MS；
+  // ENDPOINTS、wrapReq、wrapSelf、RPC_TIMEOUT_MS 保持私有。
+  // 体内引用的 toast / T / gotoLogin 都是函数声明或启动期常量，hoisting 覆盖，顺序无碍。
+  var Rpc = (function () {
+    /** Fresh client-side id for one unary RPC or composer message. @returns {string} */
+    function rpcId() {
+      if (crypto.randomUUID) return crypto.randomUUID()
+      return 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10)
+    }
 
-  /** controller 方法：args.request 包装。 @param {Record<string, unknown>} p @returns {Record<string, unknown>} */
-  function wrapReq(p) { return { request: p } }
-  /** 直接命名参数。 @param {Record<string, unknown>} p @returns {Record<string, unknown>} */
-  function wrapSelf(p) { return p }
-  /** @typedef {import('../types.d.ts').EndpointEntry} EndpointEntry */
-  /** @type {Object.<string, EndpointEntry>} */
-  var ENDPOINTS = {
-    'session.list': ['session/list', function (p) { return { _request: p || {} } }],
-    'session.create': ['session/create', wrapReq],
-    'session.prompt': ['session/prompt', wrapReq],
-    'session.cancel': ['session/cancel', wrapReq],
-    'session.selectModel': ['session/selectModel', wrapReq],
-    'session.models': ['session/modelCatalog', function () { return {} }],
-    'session.page': ['session/page', wrapReq],
-    'workspace.create': ['workspace/create', wrapReq],
-    'workspace.rename': ['workspace/rename', wrapReq],
-    'workspace.delete': ['workspace/delete', wrapReq],
-    'workspace.archiveSession': ['workspace/archiveSession', wrapReq],
-    'host.listDirectory': ['directoryPicker/list', function (p) { return p || {} }],
-    'host.createDirectory': ['directoryPicker/createDirectory', wrapSelf],
-    'commands/execute': ['commands/execute', wrapSelf],
-    'fileUploads/upload': ['fileUploads/upload', wrapSelf],
-    'workspaceFiles/list': ['workspaceFiles/list', wrapSelf],
-    'workspaceFiles/readBytes': ['workspaceFiles/readBytes', wrapSelf],
-    '$events/result': ['$events/result', wrapSelf],
-  }
+    /** controller 方法：args.request 包装。 @param {Record<string, unknown>} p @returns {Record<string, unknown>} */
+    function wrapReq(p) { return { request: p } }
+    /** 直接命名参数。 @param {Record<string, unknown>} p @returns {Record<string, unknown>} */
+    function wrapSelf(p) { return p }
+    /** @typedef {import('../types.d.ts').EndpointEntry} EndpointEntry */
+    /** @type {Object.<string, EndpointEntry>} */
+    var ENDPOINTS = {
+      'session.list': ['session/list', function (p) { return { _request: p || {} } }],
+      'session.create': ['session/create', wrapReq],
+      'session.prompt': ['session/prompt', wrapReq],
+      'session.cancel': ['session/cancel', wrapReq],
+      'session.selectModel': ['session/selectModel', wrapReq],
+      'session.models': ['session/modelCatalog', function () { return {} }],
+      'session.page': ['session/page', wrapReq],
+      'workspace.create': ['workspace/create', wrapReq],
+      'workspace.rename': ['workspace/rename', wrapReq],
+      'workspace.delete': ['workspace/delete', wrapReq],
+      'workspace.archiveSession': ['workspace/archiveSession', wrapReq],
+      'host.listDirectory': ['directoryPicker/list', function (p) { return p || {} }],
+      'host.createDirectory': ['directoryPicker/createDirectory', wrapSelf],
+      'commands/execute': ['commands/execute', wrapSelf],
+      'fileUploads/upload': ['fileUploads/upload', wrapSelf],
+      'workspaceFiles/list': ['workspaceFiles/list', wrapSelf],
+      'workspaceFiles/readBytes': ['workspaceFiles/readBytes', wrapSelf],
+      '$events/result': ['$events/result', wrapSelf],
+    }
 
-  /** 一元 RPC 的默认等待上限；到点按超时处理。 */
-  var RPC_TIMEOUT_MS = 60000
-  /** 附件上传单独放宽：上限 8 MB 的文件转 base64 约 10.7 MB，弱网下 60 秒传不完。 */
-  var UPLOAD_TIMEOUT_MS = 300000
+    /** 一元 RPC 的默认等待上限；到点按超时处理。 */
+    var RPC_TIMEOUT_MS = 60000
+    /** 附件上传单独放宽：上限 8 MB 的文件转 base64 约 10.7 MB，弱网下 60 秒传不完。 */
+    var UPLOAD_TIMEOUT_MS = 300000
 
-  /**
-   * Unary RPC via POST /api/<endpoint>. Result shapes per method live in
-   * ../types.d.ts (SessionListResult, DirectoryListResult, FileUploadResult, …).
-   * @param {string} method ENDPOINTS key, or a raw `<namespace>/<method>` when unmapped
-   * @param {Record<string, unknown>} [payload] named args, translated by the endpoint table
-   * @param {number} [timeoutMs] 该调用的等待上限，缺省 RPC_TIMEOUT_MS
-   * @returns {Promise<any>} the response envelope's `value` on ok; throws Error with `.code` otherwise
-   */
-  function rpc(method, payload, timeoutMs) {
-    var map = ENDPOINTS[method] || [method, wrapSelf]
-    var endpoint = map[0]
-    // 弱网下不让请求无限期挂着：到点中止连接并提示一次，调用方照常收到拒绝。
-    // 抛出的错误带 timeout 标记：自带失败提示的调用方据此跳过，同一次超时只弹一条。
-    var ctrl = new AbortController()
-    var timer = setTimeout(function () { ctrl.abort(); toast(T.rpcTimeout) }, timeoutMs || RPC_TIMEOUT_MS)
-    var settle = function () { clearTimeout(timer) }
-    return fetch('/api/' + endpoint, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ type: 'client-request', rpcId: rpcId(), method: endpoint, payload: { args: map[1](payload || {}) } }),
-      signal: ctrl.signal,
-    }).then(function (r) {
-      settle()
-      if (r.status === 401) { gotoLogin(); throw new Error('unauthorized') }
-      if (!r.ok) throw new Error('HTTP ' + r.status)
-      return r.json()
-    }, function (e) {
-      settle()
-      if (!ctrl.signal.aborted) throw e
-      var te = /** @type {Error & {timeout?: boolean}} */ (new Error('rpc timeout'))
-      te.timeout = true
-      throw te
-    }).then(function (full) {
-      var res = full && full.result
-      if (!res) throw new Error('bad envelope')
-      if (!res.ok) {
-        var e = new Error((res.error && res.error.message) || 'rpc error')
-        ;(/** @type {Error & {code?: string}} */ (e)).code = res.error && res.error.code
-        throw e
-      }
-      return res.value
-    })
-  }
+    /**
+     * Unary RPC via POST /api/<endpoint>. Result shapes per method live in
+     * ../types.d.ts (SessionListResult, DirectoryListResult, FileUploadResult, …).
+     * @param {string} method ENDPOINTS key, or a raw `<namespace>/<method>` when unmapped
+     * @param {Record<string, unknown>} [payload] named args, translated by the endpoint table
+     * @param {number} [timeoutMs] 该调用的等待上限，缺省 RPC_TIMEOUT_MS
+     * @returns {Promise<any>} the response envelope's `value` on ok; throws Error with `.code` otherwise
+     */
+    function rpc(method, payload, timeoutMs) {
+      var map = ENDPOINTS[method] || [method, wrapSelf]
+      var endpoint = map[0]
+      // 弱网下不让请求无限期挂着：到点中止连接并提示一次，调用方照常收到拒绝。
+      // 抛出的错误带 timeout 标记：自带失败提示的调用方据此跳过，同一次超时只弹一条。
+      var ctrl = new AbortController()
+      var timer = setTimeout(function () { ctrl.abort(); toast(T.rpcTimeout) }, timeoutMs || RPC_TIMEOUT_MS)
+      var settle = function () { clearTimeout(timer) }
+      return fetch('/api/' + endpoint, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ type: 'client-request', rpcId: rpcId(), method: endpoint, payload: { args: map[1](payload || {}) } }),
+        signal: ctrl.signal,
+      }).then(function (r) {
+        settle()
+        if (r.status === 401) { gotoLogin(); throw new Error('unauthorized') }
+        if (!r.ok) throw new Error('HTTP ' + r.status)
+        return r.json()
+      }, function (e) {
+        settle()
+        if (!ctrl.signal.aborted) throw e
+        var te = /** @type {Error & {timeout?: boolean}} */ (new Error('rpc timeout'))
+        te.timeout = true
+        throw te
+      }).then(function (full) {
+        var res = full && full.result
+        if (!res) throw new Error('bad envelope')
+        if (!res.ok) {
+          var e = new Error((res.error && res.error.message) || 'rpc error')
+          ;(/** @type {Error & {code?: string}} */ (e)).code = res.error && res.error.code
+          throw e
+        }
+        return res.value
+      })
+    }
 
-  /** rpc() 超时抛出的错误带 timeout 标记；自带失败提示的调用方据此跳过自己的提示。 */
-  function isRpcTimeout(/** @type {any} */ e) { return !!(e && e.timeout === true) }
+    /** rpc() 超时抛出的错误带 timeout 标记；自带失败提示的调用方据此跳过自己的提示。 */
+    function isRpcTimeout(/** @type {any} */ e) { return !!(e && e.timeout === true) }
+    return {
+      rpcId: rpcId,
+      UPLOAD_TIMEOUT_MS: UPLOAD_TIMEOUT_MS,
+      rpc: rpc,
+      isRpcTimeout: isRpcTimeout,
+    }
+  })()
 
   // ── remote.mux: logical streams over one WebSocket ──────────
   // Internal event bus keeps the rc.2 handler registry shape: real frames and
@@ -1631,7 +1644,7 @@
     renderListLoading()
     // 工作区数据由 workspace/follow 流喂进 state（baseline+增量，掉线重开重基线）；
     // 会话列表走一元 RPC。工作区流失败只表现为「全在未分组」，列表照出。
-    rpc('session.list', {}).then(function (/** @type {SessionListResult} */ v) {
+    Rpc.rpc('session.list', {}).then(function (/** @type {SessionListResult} */ v) {
       if (state.view !== 'list') return // a chat opened mid-flight; never stomp it
       state.sessions = (v && v.items) || []
       state.byId = Object.create(null)
@@ -2015,7 +2028,7 @@
   // 进来的会话历史栈里没有应用内上一条，history.back() 会退到应用外把页
   // 面卸载（250ms 兜底来不及救），所以这里不用返回键的后退路径。
   function archiveSession(/** @type {any} */ id) {
-    rpc('workspace.archiveSession', { sessionId: id }).then(function (v) {
+    Rpc.rpc('workspace.archiveSession', { sessionId: id }).then(function (v) {
       var ids = (v && v.archivedSessionIds) || []
       state.archived = Object.create(null)
       for (var i = 0; i < ids.length; i++) state.archived[ids[i]] = true
@@ -2080,7 +2093,7 @@
       del.addEventListener('click', function () {
         closeSheet()
         confirmDialog(T.wsDelete, T.wsDeleteDesc.replace('{name}', ws.title || baseName(ws.path)), T.wsDelete, function () {
-          rpc('workspace.delete', { workspaceId: ws.workspaceId }).then(function () {
+          Rpc.rpc('workspace.delete', { workspaceId: ws.workspaceId }).then(function () {
             toast(T.wsDeleted)
             if (state.view === 'list') loadList()
           }).catch(function (e) {
@@ -2109,7 +2122,7 @@
       var title = inp.value.trim()
       if (!title) return
       save.disabled = true
-      rpc('workspace.rename', { workspaceId: ws.workspaceId, title: title }).then(function () {
+      Rpc.rpc('workspace.rename', { workspaceId: ws.workspaceId, title: title }).then(function () {
         toast(T.wsRenamed)
         closeSheet()
         if (state.view === 'list') loadList()
@@ -2372,7 +2385,7 @@
         sheet.textContent = ''
         sheet.appendChild(el('div', 'sheet-title', T.dirTitle))
         sheet.appendChild(el('div', 'sheet-empty', T.loading))
-        rpc('host.listDirectory', path ? { path: path } : {}).then(function (/** @type {DirectoryListResult} */ v) {
+        Rpc.rpc('host.listDirectory', path ? { path: path } : {}).then(function (/** @type {DirectoryListResult} */ v) {
           paintListing(v)
         }).catch(function (e) {
           console.error('[dir]', e)
@@ -2429,7 +2442,7 @@
             // Server enforces the same rule; fail fast client-side.
             if (!name || name === '.' || name === '..' || /[/\\]/.test(name)) return
             mk.disabled = true
-            rpc('host.createDirectory', { path: v.path, name: name }).then(function () {
+            Rpc.rpc('host.createDirectory', { path: v.path, name: name }).then(function () {
               loadDir(v.path) // re-list to surface the new folder
             }).catch(function (e) {
               console.error('[mkdir]', e)
@@ -2489,7 +2502,7 @@
     var sel = chosen.ws
     if (sel && sel.pendingPath) {
       // 目录是临时选择：确认建会话时才落库；会话建失败则回滚刚建的工作区。
-      rpc('workspace.create', { path: sel.pendingPath }).then(function (r) {
+      Rpc.rpc('workspace.create', { path: sel.pendingPath }).then(function (r) {
         var ws = r && r.workspace
         if (!ws || !ws.workspaceId) { toast(T.wsCreateFail); return }
         return createSessionIn(ws.workspaceId, chosen, true)
@@ -2507,7 +2520,7 @@
     /** @type {any} */
     var payload = { agentPreset: 'standard' }
     if (workspaceId) payload.workspaceId = workspaceId
-    rpc('session.create', payload).then(function (v) {
+    Rpc.rpc('session.create', payload).then(function (v) {
       if (!v || !v.sessionId) return
       if (chosen.wsPath) state.cwds[v.sessionId] = chosen.wsPath // server sets cwd = workspace path
       if (workspaceId) state.memberOf[v.sessionId] = workspaceId
@@ -2521,7 +2534,7 @@
       console.error('[create]', e)
       toast(T.createFail)
       if (rollbackWs && workspaceId) {
-        rpc('workspace.delete', { workspaceId: workspaceId }).catch(function (e2) { console.error('[ws rollback]', e2) })
+        Rpc.rpc('workspace.delete', { workspaceId: workspaceId }).catch(function (e2) { console.error('[ws rollback]', e2) })
       }
     })
   }
@@ -2532,7 +2545,7 @@
   // cleanly: permission/preset event only, no turn. 0.2.2: attachment field is
   // `submittedAttachments` (rc.1 called it `images`).
   function applyPerm(/** @type {any} */ sid, /** @type {any} */ preset) {
-    return rpc('commands/execute', { agentId: sid, line: '/permission ' + preset, submittedAttachments: [] })
+    return Rpc.rpc('commands/execute', { agentId: sid, line: '/permission ' + preset, submittedAttachments: [] })
       .catch(function (e) { console.error('[permission]', e); toast(T.permFail) })
   }
 
@@ -3051,7 +3064,7 @@
     chat.loadingOlder = true
     var me = chat // 迟到的分页响应只许写回发起它的会话
     if (chat.olderBtn) chat.olderBtn.textContent = T.loading
-    rpc('session.page', {
+    Rpc.rpc('session.page', {
       address: { kind: 'session', sessionId: chat.id },
       throughSeq: chat.cursor,
       beforeSeq: chat.baseSeq,
@@ -3076,7 +3089,7 @@
       console.error('[older]', e)
       // 失败要可见：超时 rpc() 已提示过一次，其余错误就地 toast；
       // 按钮文案随即恢复，可立刻再试（loadingOlder 在下方统一复位）。
-      if (chat === me && !isRpcTimeout(e)) toast(T.historyFail)
+      if (chat === me && !Rpc.isRpcTimeout(e)) toast(T.historyFail)
       if (me.olderBtn) me.olderBtn.textContent = T.loadOlder
     })
       .then(function () { if (chat === me) me.loadingOlder = false })
@@ -3411,8 +3424,8 @@
       // Sending means the user wants to watch the reply: re-arm follow and
       // jump to the bottom even if they had scrolled up to read earlier turns.
       if (chat) { chat.stick = true; scrollBottom(chat.box) }
-      rpc('session.prompt', {
-        requestId: rpcId(),   // 客户端铸造的消息 id（服务端落在同名 user 消息上）
+      Rpc.rpc('session.prompt', {
+        requestId: Rpc.rpcId(),   // 客户端铸造的消息 id（服务端落在同名 user 消息上）
         sessionId: sessionId,
         mode: 'queue',
         content: content,
@@ -3425,7 +3438,7 @@
         // 中止只取消客户端等待，不撤销服务端入队：服务端若已收下这条消息，重发会重复入队；
         // 60 秒对入队回执很宽裕，这里不做 requestId 去重。
         // 超时提示 rpc() 已弹过，只对其它失败弹「发送失败」。
-        if (!isRpcTimeout(e)) toast(T.sendFail)
+        if (!Rpc.isRpcTimeout(e)) toast(T.sendFail)
         // 没发出去的文字放回输入框；用户若已开始打新的，不覆盖。
         if (!input.value) {
           input.value = text
@@ -3438,10 +3451,10 @@
     }
     sendBtn.addEventListener('click', function () {
       if (chat && chat.running) {
-        rpc('session.cancel', { sessionId: sessionId }).catch(function (e) {
+        Rpc.rpc('session.cancel', { sessionId: sessionId }).catch(function (e) {
           console.error('[cancel]', e)
           // 停止失败必须可见：用户以为停了，实际还在跑。超时已有统一提示。
-          if (!isRpcTimeout(e)) toast(T.stopFail)
+          if (!Rpc.isRpcTimeout(e)) toast(T.stopFail)
         })
         return
       }
@@ -3479,7 +3492,7 @@
     // 模型（follow 快照 projections.modelSelection）分家，两者凑齐再落字。
     // 席位本身（chat.modelBtn）由页头 renderHead 建，这里只取目录。
     state.modelCatalog = null
-    rpc('session.models', {}).then(function (v) {
+    Rpc.rpc('session.models', {}).then(function (v) {
       state.modelCatalog = v
       paintModelSeat()
     }).catch(function () {})
@@ -3602,7 +3615,7 @@
       state.uploads[sessionId] = { name: f.name }
       paintAttachChips(sessionId)
       fileToBase64(f, function (b64) {
-        rpc('fileUploads/upload', { agentId: sessionId, request: { data: b64, name: f.name } }, UPLOAD_TIMEOUT_MS)
+        Rpc.rpc('fileUploads/upload', { agentId: sessionId, request: { data: b64, name: f.name } }, Rpc.UPLOAD_TIMEOUT_MS)
           .then(function (/** @type {FileUploadResult} */ v) {
             b64 = '' // 请求体已交出，尽早释放这份全文
             if (!v || !v.receiptId) { clearUpload(sessionId); toast(T.uploadFail); return }
@@ -3616,7 +3629,7 @@
           .catch(function (e) {
             b64 = ''; console.error('[upload]', e)
             clearUpload(sessionId)
-            if (!isRpcTimeout(e)) toast(T.uploadFail)
+            if (!Rpc.isRpcTimeout(e)) toast(T.uploadFail)
           })
       }, function () { clearUpload(sessionId); toast(T.uploadFail) })
     })
@@ -3624,7 +3637,7 @@
   }
 
   function openDownloadSheet(/** @type {any} */ sessionId) {
-    rpc('workspaceFiles/list', { workspaceFileScopeId: sessionId, path: '.' })
+    Rpc.rpc('workspaceFiles/list', { workspaceFileScopeId: sessionId, path: '.' })
       .then(function (/** @type {WorkspaceFilesListResult} */ v) {
         var entries = (v && v.entries) || []
         var files = entries.filter(function (/** @type {any} */ e) { return e && e.type === 'file' })
@@ -3655,7 +3668,7 @@
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        type: 'client-request', rpcId: rpcId(), method: 'workspaceFiles/readBytes',
+        type: 'client-request', rpcId: Rpc.rpcId(), method: 'workspaceFiles/readBytes',
         payload: { args: { workspaceFileScopeId: sessionId, path: name, options: {} } },
       }),
     })
@@ -3787,7 +3800,7 @@
     var keepTop = sheet.scrollTop
     sheet.textContent = ''
     sheet.appendChild(el('div', 'sheet-empty', T.modelLoading))
-    rpc('session.models', {}).then(function (v) {
+    Rpc.rpc('session.models', {}).then(function (v) {
         if (!sheet.isConnected) return // sheet closed or replaced meanwhile
         state.modelCatalog = v || state.modelCatalog
         sheet.textContent = ''
@@ -3814,7 +3827,7 @@
                 // default (official ModelSelect does the same). Stay in the
                 // sheet so the effort section for the new route can be picked
                 // in the same pass.
-                rpc('session.selectModel', {
+                Rpc.rpc('session.selectModel', {
                   sessionId: sessionId,
                   provider: g.id,
                   model: m.model || m.id,
@@ -3828,7 +3841,7 @@
                 }).catch(function (e) {
                   console.error('[selectModel]', e)
                   // 切换失败只报错：面板本来就没关，留在原处可直接重试。
-                  if (!isRpcTimeout(e)) toast(T.modelSwitchFail)
+                  if (!Rpc.isRpcTimeout(e)) toast(T.modelSwitchFail)
                 })
               })
               sheet.appendChild(it)
@@ -3871,7 +3884,7 @@
                 /** @type {any} */
                 var payload = { sessionId: sessionId, provider: curRoute.provider, model: curRoute.model }
                 if (opt.effort !== undefined) payload.reasoningEffort = opt.effort
-                rpc('session.selectModel', payload).then(function (r) {
+                Rpc.rpc('session.selectModel', payload).then(function (r) {
                   if (r && r.selected && chat && chat.id === sessionId) {
                     chat.projections = chat.projections || {}
                     chat.projections.modelSelection = { next: r.selected, lastUsed: (chat.projections.modelSelection || {}).lastUsed || null }
@@ -3881,7 +3894,7 @@
                 }).catch(function (e) {
                   console.error('[selectModel effort]', e)
                   // 此前的 toast 是「模型列表不可用」，语义错位；超时已有统一提示。
-                  if (!isRpcTimeout(e)) toast(T.effortFail)
+                  if (!Rpc.isRpcTimeout(e)) toast(T.effortFail)
                 })
               })
               effRow.appendChild(chip)
@@ -3922,7 +3935,7 @@
   // return，服务端就一直等。现在一律先进全局待处理表（key = eventId），顶栏显示
   // 计数，点开对应会话再弹框；「稍后」只关面板，条目留到应答或 cancel。
   function answerWaterfall(/** @type {any} */ meta, /** @type {any} */ value) {
-    return rpc('$events/result', {
+    return Rpc.rpc('$events/result', {
       clientId: meta.clientId,
       eventId: meta.eventId,
       outcome: { kind: 'result', value: value },
@@ -4020,7 +4033,7 @@
     }).catch(function (e) {
       console.error('[answer]', e)
       // 超时提示 rpc() 已弹过，只对其它失败弹「提交失败」；条目留在待处理表，稍后可重答。
-      if (!isRpcTimeout(e)) toast(T.pendingSubmitFail)
+      if (!Rpc.isRpcTimeout(e)) toast(T.pendingSubmitFail)
     })
   }
 

@@ -889,38 +889,49 @@
     return t || T.untitled
   }
 
-  /** @param {number} ts @returns {string} */
-  function relTime(ts) {
-    var diff = Date.now() - ts
-    var m = Math.floor(diff / 60000)
-    if (m < 1) return T.justNow
-    if (m < 60) return m + T.minutesAgo
-    var h = Math.floor(m / 60)
-    if (h < 24) return h + T.hoursAgo
-    return Math.floor(h / 24) + T.daysAgo
-  }
+  // ── 时间格式化（纯函数）─────────────────────────────────
+  // 四个函数只读 T 与 zh，不碰 DOM 也不碰可变状态；依赖 chat 与 DOM 的
+  // anchorTime 留在下面「in-chat time anchors」分节里，只通过 Time.<名字>() 取格式。
+  var Time = (function () {
+    /** @param {number} ts @returns {string} */
+    function relTime(ts) {
+      var diff = Date.now() - ts
+      var m = Math.floor(diff / 60000)
+      if (m < 1) return T.justNow
+      if (m < 60) return m + T.minutesAgo
+      var h = Math.floor(m / 60)
+      if (h < 24) return h + T.hoursAgo
+      return Math.floor(h / 24) + T.daysAgo
+    }
 
-  // ── in-chat time anchors ───────────────────────────────────
-  function localDay(/** @type {number} */ ts) {
-    var d = new Date(ts)
-    return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate()
-  }
-  function fmtDay(/** @type {number} */ ts) {
-    var now = new Date()
-    var d0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
-    if (ts >= d0) return T.today
-    if (ts >= d0 - 86400000) return T.yesterday
-    var d = new Date(ts)
-    var md = zh ? (d.getMonth() + 1) + '月' + d.getDate() + '日'
-                : (d.getMonth() + 1) + '/' + d.getDate()
-    return d.getFullYear() !== now.getFullYear()
-      ? (zh ? d.getFullYear() + '年' + md : d.getFullYear() + ' ' + md) : md
-  }
-  function fmtHM(/** @type {number} */ ts) {
-    var d = new Date(ts)
-    var h = d.getHours(), m = d.getMinutes()
-    return (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m
-  }
+    function localDay(/** @type {number} */ ts) {
+      var d = new Date(ts)
+      return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate()
+    }
+    function fmtDay(/** @type {number} */ ts) {
+      var now = new Date()
+      var d0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+      if (ts >= d0) return T.today
+      if (ts >= d0 - 86400000) return T.yesterday
+      var d = new Date(ts)
+      var md = zh ? (d.getMonth() + 1) + '月' + d.getDate() + '日'
+                  : (d.getMonth() + 1) + '/' + d.getDate()
+      return d.getFullYear() !== now.getFullYear()
+        ? (zh ? d.getFullYear() + '年' + md : d.getFullYear() + ' ' + md) : md
+    }
+    function fmtHM(/** @type {number} */ ts) {
+      var d = new Date(ts)
+      var h = d.getHours(), m = d.getMinutes()
+      return (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m
+    }
+    return {
+      relTime: relTime,
+      localDay: localDay,
+      fmtDay: fmtDay,
+      fmtHM: fmtHM,
+    }
+  })()
+
   // Message anchor: advance the cursor and drop a centered separator when
   // the calendar day flips or the gap since the previous anchor exceeds
   // 30 minutes. A null time never anchors (e.g. session head rows), so the
@@ -930,12 +941,12 @@
     var prev = chat.lastAnchor
     chat.lastAnchor = t
     if (prev == null) return
-    if (localDay(prev) !== localDay(t)) {
-      chat.box.appendChild(el('div', 'tsep', fmtDay(t)))
+    if (Time.localDay(prev) !== Time.localDay(t)) {
+      chat.box.appendChild(el('div', 'tsep', Time.fmtDay(t)))
     } else if (t - prev > 1800000) {
       // Same-day gap: label with the clock time so consecutive rows never
       // repeat the same day word ("昨天 ×3" would read as a glitch).
-      chat.box.appendChild(el('div', 'tsep', fmtHM(t)))
+      chat.box.appendChild(el('div', 'tsep', Time.fmtHM(t)))
     }
   }
 
@@ -1949,7 +1960,7 @@
               body.appendChild(el('div', 't', sessionTitle(s)))
               // meta 尾缀与「运行中」同款：置顶档在时间后追加，读屏的可访问
               // 名称随之逐段断开（标题、分隔、时间、运行中、置顶）。
-              var meta = relTime(s.updatedAt)
+              var meta = Time.relTime(s.updatedAt)
                 + (s.running ? ' · ' + T.running : '')
                 + (state.pinned[s.sessionId] ? ' · ' + T.pinnedMeta : '')
               body.appendChild(el('div', 'm', meta))
@@ -2834,7 +2845,7 @@
           var ts = typeof ev.time === 'number' ? ev.time : null
           if (ts != null) anchorTime(ts)
           var ub = el('div', 'msg user', ut)
-          if (ts != null) ub.appendChild(el('span', 'mt', fmtHM(ts)))
+          if (ts != null) ub.appendChild(el('span', 'mt', Time.fmtHM(ts)))
           chat.box.appendChild(ub)
           maybeScroll(chat.box)
         }

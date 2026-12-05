@@ -1084,14 +1084,14 @@
     hd.appendChild(pend)
     if (opts.refresh) {
       var rf = el('button', null)
-      rf.appendChild(refreshIcon())
+      rf.appendChild(Icons.refreshIcon())
       rf.setAttribute('aria-label', T.refresh)
       rf.addEventListener('click', loadList)
       hd.appendChild(rf)
     }
     if (opts.add) {
       var add = el('button', null)
-      add.appendChild(plusIcon())
+      add.appendChild(Icons.plusIcon())
       add.setAttribute('aria-label', T.newSession)
       add.addEventListener('click', createSession)
       hd.appendChild(add)
@@ -1167,13 +1167,13 @@
     // 出现。放在退出登录之前，字号与语言的行序保持不变。
     var cur = currentChatId()
     if (cur) {
-      var pin = iconItem('sheet-item', pinIcon(), state.pinned[cur] ? T.unpin : T.pin)
+      var pin = iconItem('sheet-item', Icons.pinIcon(), state.pinned[cur] ? T.unpin : T.pin)
       pin.addEventListener('click', function () {
         closeSheet()
         togglePinSession(cur)
       })
       sheet.appendChild(pin)
-      var ar = iconItem('sheet-item', archiveIcon(), T.archive)
+      var ar = iconItem('sheet-item', Icons.archiveIcon(), T.archive)
       ar.addEventListener('click', function () {
         closeSheet()
         archiveSession(cur)
@@ -1442,125 +1442,145 @@
   // '＋' sits at font-dependent offsets inside their em boxes (Android vs iOS
   // vs desktop fonts all differ), which produced a 1–2px misalignment that
   // flex-centering could not fix. SVG geometry is identical on every font.
-  var SVG_NS = 'http://www.w3.org/2000/svg'
-  /** @param {(svg: any) => void} build @returns {any} */
-  function svgIcon(build) {
-    var svg = /** @type {SVGElement} */ (document.createElementNS(SVG_NS, 'svg'))
-    svg.setAttribute('viewBox', '0 0 24 24')
-    svg.setAttribute('width', '22')
-    svg.setAttribute('height', '22')
-    svg.setAttribute('fill', 'none')
-    svg.setAttribute('stroke', 'currentColor')
-    svg.setAttribute('stroke-width', '2')
-    svg.setAttribute('stroke-linecap', 'round')
-    svg.setAttribute('stroke-linejoin', 'round')
-    // 全仓 13 处图标都是装饰性墨迹，语义由相邻文字/aria-label 承载——
-    // 工厂统一挂 aria-hidden，读屏不再逐个念出图形本身。
-    svg.setAttribute('aria-hidden', 'true')
-    svg.style.display = 'block'
-    build(svg)
-    return svg
-  }
-  /** @param {any} svg @param {string} d @returns {any} */
-  function svgPath(svg, d) {
-    var p = document.createElementNS(SVG_NS, 'path')
-    p.setAttribute('d', d)
-    svg.appendChild(p)
-  }
-  function refreshIcon() {
-    // Ring radius 7 (14px) + arrow, whole glyph smaller than the 16px plus so
-    // the ring+arrowhead mass reads equal to the cross (user: refresh looked bigger).
-    return svgIcon(function (svg) {
-      svgPath(svg, 'M19 12a7 7 0 1 1-7-7c1.9 0 3.8 0.8 5.2 2.1L19 8')
-      svgPath(svg, 'M19 4v4h-4')
-    })
-  }
-  function plusIcon() {
-    return svgIcon(function (svg) {
-      // 16px across.
-      svgPath(svg, 'M4 12h16')
-      svgPath(svg, 'M12 4v16')
-    })
-  }
+  // 收拢为 Icons 命名空间：14 个图标工厂与 SVG_NS / svgIcon / svgPath 三个底层
+  // 助手只在这块内部互相引用，外部 16 处调用点一律走 Icons.<名字>()。
+  var Icons = (function () {
+    var SVG_NS = 'http://www.w3.org/2000/svg'
+    /** @param {(svg: any) => void} build @returns {any} */
+    function svgIcon(build) {
+      var svg = /** @type {SVGElement} */ (document.createElementNS(SVG_NS, 'svg'))
+      svg.setAttribute('viewBox', '0 0 24 24')
+      svg.setAttribute('width', '22')
+      svg.setAttribute('height', '22')
+      svg.setAttribute('fill', 'none')
+      svg.setAttribute('stroke', 'currentColor')
+      svg.setAttribute('stroke-width', '2')
+      svg.setAttribute('stroke-linecap', 'round')
+      svg.setAttribute('stroke-linejoin', 'round')
+      // 全仓 13 处图标都是装饰性墨迹，语义由相邻文字/aria-label 承载——
+      // 工厂统一挂 aria-hidden，读屏不再逐个念出图形本身。
+      svg.setAttribute('aria-hidden', 'true')
+      svg.style.display = 'block'
+      build(svg)
+      return svg
+    }
+    /** @param {any} svg @param {string} d @returns {any} */
+    function svgPath(svg, d) {
+      var p = document.createElementNS(SVG_NS, 'path')
+      p.setAttribute('d', d)
+      svg.appendChild(p)
+    }
+    function refreshIcon() {
+      // Ring radius 7 (14px) + arrow, whole glyph smaller than the 16px plus so
+      // the ring+arrowhead mass reads equal to the cross (user: refresh looked bigger).
+      return svgIcon(function (svg) {
+        svgPath(svg, 'M19 12a7 7 0 1 1-7-7c1.9 0 3.8 0.8 5.2 2.1L19 8')
+        svgPath(svg, 'M19 4v4h-4')
+      })
+    }
+    function plusIcon() {
+      return svgIcon(function (svg) {
+        // 16px across.
+        svgPath(svg, 'M4 12h16')
+        svgPath(svg, 'M12 4v16')
+      })
+    }
 
-  // S4: emoji 在 iOS / Android / 桌面字形各异且带彩色，与单色 UI 格格不入；
-  // 余下的 emoji 点位全部换成与页头同款的 24 viewBox、2px 描边线性图标。
-  function paperclipIcon() {
-    return svgIcon(function (svg) {
-      svgPath(svg, 'M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48')
-    })
-  }
-  function chatIcon() {
-    return svgIcon(function (svg) {
-      svgPath(svg, 'M7.9 20A9 9 0 1 0 4 16.1L2 22Z')
-    })
-  }
-  function archiveIcon() {
-    return svgIcon(function (svg) {
-      svgPath(svg, 'M3 3h18a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z')
-      svgPath(svg, 'M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8')
-      svgPath(svg, 'M10 12h4')
-    })
-  }
-  function pinIcon() {
-    return svgIcon(function (svg) {
-      svgPath(svg, 'M12 17v5')
-      svgPath(svg, 'M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z')
-    })
-  }
-  function pencilIcon() {
-    return svgIcon(function (svg) {
-      svgPath(svg, 'M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z')
-    })
-  }
-  function trashIcon() {
-    return svgIcon(function (svg) {
-      svgPath(svg, 'M3 6h18')
-      svgPath(svg, 'M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6')
-      svgPath(svg, 'M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2')
-      svgPath(svg, 'M10 11v6')
-      svgPath(svg, 'M14 11v6')
-    })
-  }
-  function folderIcon() {
-    return svgIcon(function (svg) {
-      svgPath(svg, 'M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z')
-    })
-  }
-  function folderPlusIcon() {
-    return svgIcon(function (svg) {
-      svgPath(svg, 'M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z')
-      svgPath(svg, 'M12 10v6')
-      svgPath(svg, 'M9 13h6')
-    })
-  }
-  function uploadIcon() {
-    return svgIcon(function (svg) {
-      svgPath(svg, 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4')
-      svgPath(svg, 'm17 8-5-5-5 5')
-      svgPath(svg, 'M12 3v12')
-    })
-  }
-  function downloadIcon() {
-    return svgIcon(function (svg) {
-      svgPath(svg, 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4')
-      svgPath(svg, 'm7 10 5 5 5-5')
-      svgPath(svg, 'M12 15V3')
-    })
-  }
-  function alertIcon() {
-    return svgIcon(function (svg) {
-      svgPath(svg, 'm21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3')
-      svgPath(svg, 'M12 9v4')
-      svgPath(svg, 'M12 17h.01')
-    })
-  }
-  function arrowUpIcon() {
-    return svgIcon(function (svg) {
-      svgPath(svg, 'M12 19V5')
-      svgPath(svg, 'm5 12 7-7 7 7')
-    })
-  }
+    // S4: emoji 在 iOS / Android / 桌面字形各异且带彩色，与单色 UI 格格不入；
+    // 余下的 emoji 点位全部换成与页头同款的 24 viewBox、2px 描边线性图标。
+    function paperclipIcon() {
+      return svgIcon(function (svg) {
+        svgPath(svg, 'M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48')
+      })
+    }
+    function chatIcon() {
+      return svgIcon(function (svg) {
+        svgPath(svg, 'M7.9 20A9 9 0 1 0 4 16.1L2 22Z')
+      })
+    }
+    function archiveIcon() {
+      return svgIcon(function (svg) {
+        svgPath(svg, 'M3 3h18a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z')
+        svgPath(svg, 'M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8')
+        svgPath(svg, 'M10 12h4')
+      })
+    }
+    function pinIcon() {
+      return svgIcon(function (svg) {
+        svgPath(svg, 'M12 17v5')
+        svgPath(svg, 'M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z')
+      })
+    }
+    function pencilIcon() {
+      return svgIcon(function (svg) {
+        svgPath(svg, 'M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z')
+      })
+    }
+    function trashIcon() {
+      return svgIcon(function (svg) {
+        svgPath(svg, 'M3 6h18')
+        svgPath(svg, 'M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6')
+        svgPath(svg, 'M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2')
+        svgPath(svg, 'M10 11v6')
+        svgPath(svg, 'M14 11v6')
+      })
+    }
+    function folderIcon() {
+      return svgIcon(function (svg) {
+        svgPath(svg, 'M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z')
+      })
+    }
+    function folderPlusIcon() {
+      return svgIcon(function (svg) {
+        svgPath(svg, 'M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z')
+        svgPath(svg, 'M12 10v6')
+        svgPath(svg, 'M9 13h6')
+      })
+    }
+    function uploadIcon() {
+      return svgIcon(function (svg) {
+        svgPath(svg, 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4')
+        svgPath(svg, 'm17 8-5-5-5 5')
+        svgPath(svg, 'M12 3v12')
+      })
+    }
+    function downloadIcon() {
+      return svgIcon(function (svg) {
+        svgPath(svg, 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4')
+        svgPath(svg, 'm7 10 5 5 5-5')
+        svgPath(svg, 'M12 15V3')
+      })
+    }
+    function alertIcon() {
+      return svgIcon(function (svg) {
+        svgPath(svg, 'm21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3')
+        svgPath(svg, 'M12 9v4')
+        svgPath(svg, 'M12 17h.01')
+      })
+    }
+    function arrowUpIcon() {
+      return svgIcon(function (svg) {
+        svgPath(svg, 'M12 19V5')
+        svgPath(svg, 'm5 12 7-7 7 7')
+      })
+    }
+    return {
+      refreshIcon: refreshIcon,
+      plusIcon: plusIcon,
+      paperclipIcon: paperclipIcon,
+      chatIcon: chatIcon,
+      archiveIcon: archiveIcon,
+      pinIcon: pinIcon,
+      pencilIcon: pencilIcon,
+      trashIcon: trashIcon,
+      folderIcon: folderIcon,
+      folderPlusIcon: folderPlusIcon,
+      uploadIcon: uploadIcon,
+      downloadIcon: downloadIcon,
+      alertIcon: alertIcon,
+      arrowUpIcon: arrowUpIcon,
+    }
+  })()
   /** @param {string} cls @param {any} icon @param {string} text @returns {any} 面板选项行：前置图标 + 文字 */
   function iconItem(cls, icon, text) {
     var b = el('button', cls + ' with-ico')
@@ -1821,7 +1841,7 @@
     if (rows.length === 0 && state.workspaces.length === 0) {
       var em = el('div', 'empty')
       var big = el('div', 'big')
-      big.appendChild(chatIcon())
+      big.appendChild(Icons.chatIcon())
       em.appendChild(big)
       em.appendChild(el('div', null, T.empty))
       // B1: the first screen should offer the primary action, not just point
@@ -2010,13 +2030,13 @@
       sheet.appendChild(el('div', 'sheet-title', T.sessionActions))
       sheet.appendChild(el('div', 'ws-sub', sessionTitle(s)))
       // 置顶在归档之前：高频低危动作在前，标签按当前状态切换（置顶 ⇄ 去顶）。
-      var pin = iconItem('sheet-item', pinIcon(), state.pinned[s.sessionId] ? T.unpin : T.pin)
+      var pin = iconItem('sheet-item', Icons.pinIcon(), state.pinned[s.sessionId] ? T.unpin : T.pin)
       pin.addEventListener('click', function () {
         closeSheet()
         togglePinSession(s.sessionId)
       })
       sheet.appendChild(pin)
-      var ar = iconItem('sheet-item', archiveIcon(), T.archive)
+      var ar = iconItem('sheet-item', Icons.archiveIcon(), T.archive)
       ar.addEventListener('click', function () {
         closeSheet()
         archiveSession(s.sessionId)
@@ -2041,11 +2061,11 @@
       sheet.appendChild(el('div', 'sheet-title', ws.title || baseName(ws.path)))
       sheet.appendChild(el('div', 'ws-sub', ws.path))
 
-      var rn = iconItem('sheet-item', pencilIcon(), T.wsRename)
+      var rn = iconItem('sheet-item', Icons.pencilIcon(), T.wsRename)
       rn.addEventListener('click', function () { renderRename(sheet, ws) })
       sheet.appendChild(rn)
 
-      var del = iconItem('sheet-item danger', trashIcon(), T.wsDelete)
+      var del = iconItem('sheet-item danger', Icons.trashIcon(), T.wsDelete)
       del.addEventListener('click', function () {
         closeSheet()
         confirmDialog(T.wsDelete, T.wsDeleteDesc.replace('{name}', ws.title || baseName(ws.path)), T.wsDelete, function () {
@@ -2364,7 +2384,7 @@
 
         if (v.crumbs.length > 1) {
           var parent = v.crumbs[v.crumbs.length - 2]
-          var up = iconItem('sheet-item dir-row', arrowUpIcon(), parent.name || '/')
+          var up = iconItem('sheet-item dir-row', Icons.arrowUpIcon(), parent.name || '/')
           up.addEventListener('click', function () { loadDir(parent.path) })
           sheet.appendChild(up)
         }
@@ -2374,7 +2394,7 @@
           (function (e) {
             if (e.hidden) return // dot-led dirs stay out by default (official default)
             count++
-            var row = iconItem('sheet-item dir-row', folderIcon(), e.name)
+            var row = iconItem('sheet-item dir-row', Icons.folderIcon(), e.name)
             row.addEventListener('click', function () { loadDir(e.path) })
             sheet.appendChild(row)
           })(v.entries[i])
@@ -2383,7 +2403,7 @@
         if (v.truncated) sheet.appendChild(el('div', 'cs-note', T.dirTruncated))
 
         // New child folder: inline name form, created via host.createDirectory.
-        var nfBtn = iconItem('sheet-item dir-row', folderPlusIcon(), T.dirNewFolder)
+        var nfBtn = iconItem('sheet-item dir-row', Icons.folderPlusIcon(), T.dirNewFolder)
         /** @type {any} inline new-folder form element */
         var nfForm = null
         nfBtn.addEventListener('click', function () {
@@ -3345,7 +3365,7 @@
 
     var row = el('div', 'c-row')
     var attachBtn = el('button', 'c-attach')
-    attachBtn.appendChild(paperclipIcon())
+    attachBtn.appendChild(Icons.paperclipIcon())
     attachBtn.setAttribute('aria-label', T.attach)
     attachBtn.addEventListener('click', function () { openAttachSheet(sessionId) })
 
@@ -3516,10 +3536,10 @@
       // 占位 chip 按 sessionId 单键存放，一次只传一个：上传期间把「上传」
       // 入口置灰，否则后传的会盖住先传的占位，快文件完成再把慢文件的反馈清掉。
       var busy = !!state.uploads[sessionId]
-      var up = iconItem('sheet-item', uploadIcon(), busy ? T.uploading : T.upload)
+      var up = iconItem('sheet-item', Icons.uploadIcon(), busy ? T.uploading : T.upload)
       up.disabled = busy
       up.addEventListener('click', function () { closeSheet(); pickAndUpload(sessionId) })
-      var down = iconItem('sheet-item', downloadIcon(), T.download)
+      var down = iconItem('sheet-item', Icons.downloadIcon(), T.download)
       down.addEventListener('click', function () { closeSheet(); openDownloadSheet(sessionId) })
       sheet.appendChild(up)
       sheet.appendChild(down)
@@ -3874,7 +3894,7 @@
     sheet.textContent = ''
     var box = el('div', 'sheet-empty model-err')
     var errIco = el('div', 'model-err-ico')
-    errIco.appendChild(alertIcon())
+    errIco.appendChild(Icons.alertIcon())
     box.appendChild(errIco)
     box.appendChild(el('div', 'model-err-text', T.modelFail))
     var cause = err && err.message ? err.message : ''

@@ -2221,7 +2221,10 @@
       case 'read-only': return T.permReadOnly
       case 'workspace-write': return T.permWorkspaceWrite
       case 'danger-full-access': return T.permFullAccess
-      default: return String(value)
+      default:
+        // 未知 wire 值：中文显示原文，英文沿用旧的首字母大写展示（与改动前一致）。
+        if (zh) return String(value)
+        return String(value).split('-').map(function (/** @type {any} */ w) { return w.charAt(0).toUpperCase() + w.slice(1) }).join(' ')
     }
   }
 

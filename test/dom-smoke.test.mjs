@@ -230,6 +230,21 @@ test('list groups by workspace and hides archived, blank and subagent sessions',
   assert.deepEqual(app.errors, [])
 })
 
+test('an empty workspace path falls back to the localized default name', async (t) => {
+  const workspaces = [{ workspaceId: 'w0', title: '', path: '', sessionIds: ['s1'] }]
+  const en = createApp({ workspaces })
+  t.after(() => en.dom.window.close())
+  await waitFor(() => en.document.querySelector('.ws-head'))
+  assert.equal(en.document.querySelector('.ws-name').textContent, 'default')
+
+  const zh = createApp({ storage: { 'dsh-web-mobile-pmsfh:lang': 'zh' }, workspaces })
+  t.after(() => zh.dom.window.close())
+  await waitFor(() => zh.document.querySelector('.ws-head'))
+  assert.equal(zh.document.querySelector('.ws-name').textContent, '默认工作区')
+  assert.deepEqual(en.errors, [])
+  assert.deepEqual(zh.errors, [])
+})
+
 test('chat snapshot folds messages, markdown and tool cards', async (t) => {
   const app = createApp()
   t.after(() => app.dom.window.close())
@@ -1734,6 +1749,11 @@ test('picking a folder only stages the workspace; creating the session materiali
   assert.equal(createCalls(app).length, 0, 'picking a folder must not write a workspace yet')
   assert.match(app.document.querySelector('.sheet .cs-ws.active').textContent, /ubuntu/)
   assert.match(app.document.querySelector('.sheet .cs-perm.active').textContent, /Workspace Write/, 'permission defaults to workspace write')
+  assert.deepEqual(
+    [...app.document.querySelectorAll('.sheet .cs-perm > div:first-child')].map((node) => node.textContent),
+    ['Read Only', 'Workspace Write', 'Full access'],
+    'permission labels come from the locale table verbatim',
+  )
 
   ;[...app.document.querySelectorAll('.sheet .cs-create')].find((b) => b.textContent.includes('Create workspace and session')).click()
   await waitFor(() => app.calls.some((c) => c.path.endsWith('/api/session/create')))
@@ -1753,6 +1773,27 @@ test('leaving the create sheet after picking a folder leaves nothing behind', as
   await waitFor(() => !app.document.querySelector('.sheet'))
   assert.equal(createCalls(app).length, 0)
   assert.equal(deleteCalls(app).length, 0)
+  assert.deepEqual(app.errors, [])
+})
+
+test('a zh new-session sheet shows the three permission labels from the locale table', async (t) => {
+  const app = createApp({
+    storage: { 'dsh-web-mobile-pmsfh:lang': 'zh' },
+    rpc: { '/api/directoryPicker/list': () => DIR_LIST },
+  })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelector('.srow'))
+  app.document.querySelector('.hd button[aria-label="新建会话"]').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('新建工作区')).click()
+  await waitFor(() => app.document.querySelector('.sheet .dir-row'))
+  app.document.querySelector('.sheet .cs-create').click()
+  await waitFor(() => app.document.querySelector('.sheet .cs-ws.active'))
+  assert.deepEqual(
+    [...app.document.querySelectorAll('.sheet .cs-perm > div:first-child')].map((node) => node.textContent),
+    ['仅可查看', '工作区内修改', '完全权限'],
+    'zh permission labels come from the locale table verbatim',
+  )
   assert.deepEqual(app.errors, [])
 })
 

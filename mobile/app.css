@@ -17,6 +17,11 @@
      实心底单独取一档，浅色同 accent，暗色用深蓝保证白字 ≥4.5:1。 */
   --accent-fill: #2563eb;
   --danger: #dc2626;
+  /* 文字级红：--danger 压在 10% 红底（.err）上只有 3.8:1，叠底色的文字用这一档；暗色同 --danger。 */
+  --danger-text: #b91c1c;
+  /* 实心红底（停止钮 ■、确认框的红色主按钮）：暗色 --danger 同样是提亮给文字用的，
+     配白字只有 2.8:1；实心底两套都取浅色的原色，白字 4.8:1。 */
+  --danger-fill: #dc2626;
   /* 文字级绿色：工具卡的 ✓ 与连接点共用。完成态工具卡带 0.85 透明度，
      浅色取值按混合到页面底之后的真实渲染仍满足 4.5:1 定（contrast.test
      守着这条配对） */
@@ -53,6 +58,8 @@
     --ok: #4ade80;
     --warn: #fbbf24;
     --danger: #f87171;
+    --danger-text: #f87171;
+    --danger-fill: #dc2626;
     --bubble-user: #2f5cb8;
     --bubble-user-text: #ffffff;
   }
@@ -736,7 +743,7 @@ details.reasoning[open] summary::before { content: '▾ '; }
   padding: 2px 10px;
   border-radius: 999px;
   background: var(--accent-weak);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 12px;
 }
 .c-attach-row {
@@ -753,11 +760,11 @@ details.reasoning[open] summary::before { content: '▾ '; }
   padding: 2px 8px;
   border-radius: 12px;
   background: var(--accent-weak);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 12px;
 }
-/* 上传中的占位 chip：半透明表示附件尚未就绪。 */
-.c-chip-uploading { opacity: 0.7; }
+/* 上传中的占位 chip：次级文字色表示附件尚未就绪（整体透明会让 12px 文字掉到 3.3:1）。 */
+.c-chip-uploading { color: var(--text2); }
 .c-chip-name {
   max-width: 180px;
   overflow: hidden;
@@ -830,12 +837,7 @@ details.reasoning[open] summary::before { content: '▾ '; }
   -webkit-tap-highlight-color: transparent;
 }
 .c-send:disabled { background: var(--text3); opacity: 0.5; }
-.c-send.stopping { background: var(--danger); }
-/* 暗色的 --danger 是提亮给文字用的 #f87171，白色 ■ 压上去只有 2.8:1；
-   当实心底色时改用浅色的原色，白字 4.8:1。 */
-@media (prefers-color-scheme: dark) {
-  .c-send.stopping { background: #dc2626; }
-}
+.c-send.stopping { background: var(--danger-fill); }
 /* 模型入口住在页头标题下方（.hd-model），输入区不再为它单开一行。 */
 
 /* ── bottom sheet + modal ───────────────────────────────────── */
@@ -945,7 +947,7 @@ details.reasoning[open] summary::before { content: '▾ '; }
   user-select: none;
 }
 .sheet-item:active { background: var(--accent-weak); }
-.sheet-item.active { border-color: var(--accent); color: var(--accent); }
+.sheet-item.active { border-color: var(--accent); color: var(--accent-text); }
 .sheet-item:disabled { color: var(--text3); opacity: 0.5; cursor: default; }
 .sheet-sec {
   font-size: 13px;
@@ -1086,7 +1088,7 @@ details.reasoning[open] summary::before { content: '▾ '; }
 .fs-pv-btn {
   padding: 5px 14px;
   border-radius: 999px;
-  background: var(--accent);
+  background: var(--accent-fill);
   color: #fff;
   font-size: 13px;
   line-height: 1.2;
@@ -1277,7 +1279,7 @@ details.reasoning[open] summary::before { content: '▾ '; }
   color: var(--text2);
 }
 /* C4: Full access option label carries the risk tone */
-.cs-perm-risky > div:first-child { color: var(--danger); }
+.cs-perm-risky > div:first-child { color: var(--danger-text); }
 .cs-confirm {
   margin: auto;
   width: min(88vw, 400px);
@@ -1306,8 +1308,8 @@ details.reasoning[open] summary::before { content: '▾ '; }
 .cs-ack-box { margin-top: 2px; width: 18px; height: 18px; flex: none; }
 
 /* ── workspace management (v2.5: create / rename / delete) ─── */
-.sheet-item.danger { color: var(--danger); }
-.btn-danger { background: var(--danger); }
+.sheet-item.danger { color: var(--danger-text); }
+.btn-danger { background: var(--danger-fill); }
 .dir-path { margin: 0 2px 6px; white-space: normal; word-break: break-all; }
 .dir-row { min-height: 44px; padding: 8px 14px; }
 .dir-newform { display: flex; gap: 8px; margin-top: 6px; align-items: center; }
@@ -1425,7 +1427,7 @@ details.reasoning[open] summary::before { content: '▾ '; }
   padding: 10px 12px;
   border-radius: 10px;
   background: rgba(220, 38, 38, 0.1);
-  color: var(--danger);
+  color: var(--danger-text);
   font-size: calc(13px * var(--font-scale));
 }
 /* 历史加载失败的就地重试入口。 */
@@ -1435,10 +1437,10 @@ details.reasoning[open] summary::before { content: '▾ '; }
   min-height: 44px;
   margin-top: 10px;
   padding: 10px 14px;
-  border: 1px solid var(--danger);
+  border: 1px solid var(--danger-text);
   border-radius: 10px;
   background: transparent;
-  color: var(--danger);
+  color: var(--danger-text);
   font-size: 14px;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;

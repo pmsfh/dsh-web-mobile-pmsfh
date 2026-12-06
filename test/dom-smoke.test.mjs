@@ -2184,6 +2184,26 @@ test('sign-out asks for confirmation before logging out', async (t) => {
   assert.deepEqual(app.errors, [])
 })
 
+test('the danger confirm button and the stop button resolve to --danger-fill through the cascade', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  app.document.querySelector('.hd button[aria-label="Settings"]').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].at(-1).click()
+  await waitFor(() => app.document.querySelector('.cs-confirm .btn-danger'))
+  // 基础规则直接绑 --danger-fill（两套令牌都是 #dc2626），不靠媒体块里的覆盖，
+  // 级联里没有源序可输：contrast.test 只读声明，这里读真实计算值。
+  assert.equal(app.window.getComputedStyle(app.document.querySelector('.cs-confirm .btn-danger')).backgroundColor, 'rgb(220, 38, 38)')
+
+  // 停止钮同一令牌：回合进行中发送钮变为 ■。
+  await openChat(app)
+  app.ws.emit('sf-s1', { type: 'snapshot', header: { running: true }, cursor: 10, hasMore: false, projections: { values: {} }, records: [] })
+  await waitFor(() => app.document.querySelector('.c-send.stopping'))
+  assert.equal(app.window.getComputedStyle(app.document.querySelector('.c-send.stopping')).backgroundColor, 'rgb(220, 38, 38)')
+  assert.deepEqual(app.errors, [])
+})
+
 test('a failed model switch toasts and keeps the model sheet open', async (t) => {
   const app = createApp({ rpc: {
     'session/modelCatalog': () => ({ groups: [{ id: 'prov1', models: [{ id: 'm1', name: 'Model One', model: 'm1' }] }] }),

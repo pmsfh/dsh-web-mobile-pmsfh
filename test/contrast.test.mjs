@@ -1,6 +1,6 @@
 // 对比度防线：令牌值满足 WCAG 2.x 的 4.5:1 这件事，改一个色值就会悄悄退化，
-// 浏览器不会报错。这里从 app.css 读出浅色与暗色两套令牌，对三组固定的
-// 文字与底色配对做公式复算；底色是半透明令牌时先叠在 surface 上再算。
+// 浏览器不会报错。这里从 app.css 读出浅色与暗色两套令牌，对七组固定的
+// 文字与底色配对做公式复算；底色是半透明令牌时先叠在 surface 或 bg 上再算。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -35,6 +35,16 @@ const contrast = (a, b) => {
 // 半透明底色叠在不透明底色上
 const over = (top, bottom) => top.rgb.map((c, i) => Math.round(c * top.alpha + bottom.rgb[i] * (1 - top.alpha)))
 
+/** 在一段样式文本里找 `selector { prop: value }`，返回 value。 */
+function declOf(block, selector, prop) {
+  const re = new RegExp(selector.replace(/[.]/g, '\\.') + '\\s*\\{([^}]*)\\}')
+  const m = block.match(re)
+  assert.ok(m, `missing rule: ${selector}`)
+  const decl = m[1].match(new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([^;]+);`))
+  assert.ok(decl, `missing ${prop} declaration: ${selector}`)
+  return decl[1].trim()
+}
+
 function pairsOf(block) {
   const tk = tokensOf(block)
   const c = (name) => parseColor(tk[name])
@@ -45,8 +55,12 @@ function pairsOf(block) {
     ['--ok on --surface (tool card ✓)', c('--ok'), c('--surface').rgb],
     ['--ok @0.85 over --bg vs --surface @0.85 over --bg (done card ✓, rendered)', { rgb: over(faded('--ok'), c('--bg')), alpha: 1 }, over(faded('--surface'), c('--bg'))],
     ['--accent-text on --accent-weak over --surface (selected chips)', c('--accent-text'), over(c('--accent-weak'), c('--surface'))],
+    ['--text2 on --accent-weak over --surface (uploading chip)', c('--text2'), over(c('--accent-weak'), c('--surface'))],
     ['--text3 on --bg (placeholder on the input)', c('--text3'), c('--bg').rgb],
     ['white on --accent-fill (filled primary buttons)', { rgb: [255, 255, 255], alpha: 1 }, c('--accent-fill').rgb],
+    ['white on --danger-fill (stop button, danger confirm button)', { rgb: [255, 255, 255], alpha: 1 }, c('--danger-fill').rgb],
+    // 错误框的底色是写死的 rgba 而非令牌：直接读 .err 规则，叠在页面底上。
+    ['--danger-text on .err background over --bg (error box, retry link)', c('--danger-text'), over(parseColor(declOf(css, '.err', 'background')), c('--bg'))],
   ]
 }
 
@@ -55,38 +69,33 @@ for (const [mode, block] of [['light', rootBlock], ['dark', darkBlock]]) {
     const measured = pairsOf(block).map(([label, fg, bg]) => [label, contrast(fg.rgb, bg)])
     const failing = measured.filter(([, ratio]) => ratio < 4.5)
     assert.deepEqual(failing, [], `below 4.5:1: ${failing.map(([l, r]) => `${l} ${r.toFixed(2)}`).join('; ')}`)
-    assert.equal(measured.length, 5)
+    assert.equal(measured.length, 8)
   })
 }
 
 // 令牌配对守不住选择器：选中态胶囊与待应答胶囊的 color 若改回
 // var(--accent)，令牌值不动、上面的配对仍绿。这里把选择器钉在令牌上。
-test('selected chips and the pending badge stay bound to --accent-text', () => {
-  const colorOf = (selector) => {
-    const re = new RegExp(selector.replace(/[.]/g, '\\.') + '\\s*\\{([^}]*)\\}')
-    const m = css.match(re)
-    assert.ok(m, `missing rule: ${selector}`)
-    const decl = m[1].match(/(?:^|;)\s*color\s*:\s*([^;]+);/)
-    assert.ok(decl, `missing color declaration: ${selector}`)
-    return decl[1].trim()
-  }
-  for (const selector of ['.effort-chip.on', '.fs-opt.on', '.q-opt.on', '.hd .pending']) {
-    assert.equal(colorOf(selector), 'var(--accent-text)', `${selector} color`)
+test('accent-tinted chips, the selected row and the pending badge stay bound to --accent-text', () => {
+  for (const selector of ['.effort-chip.on', '.fs-opt.on', '.q-opt.on', '.hd .pending', '.queue-chip', '.c-chip', '.sheet-item.active']) {
+    assert.equal(declOf(css, selector, 'color'), 'var(--accent-text)', `${selector} color`)
   }
 })
 
 // 实心底主按钮也要钉在 fill 令牌上：只改令牌值、选择器改回 --accent 时，
 // 上面的白字配对仍绿，真实按钮却退回提亮过的 accent。
-test('filled primary controls use --accent-fill', () => {
-  const backgroundOf = (selector) => {
-    const re = new RegExp(selector.replace(/[.]/g, '\\.') + '\\s*\\{([^}]*)\\}')
-    const m = css.match(re)
-    assert.ok(m, `missing rule: ${selector}`)
-    const decl = m[1].match(/(?:^|;)\s*background\s*:\s*([^;]+);/)
-    assert.ok(decl, `missing background declaration: ${selector}`)
-    return decl[1].trim()
+test('filled primary controls use --accent-fill, filled danger controls use --danger-fill', () => {
+  for (const selector of ['.btn-primary', '.c-send', '.fs-pv-btn']) {
+    assert.equal(declOf(css, selector, 'background'), 'var(--accent-fill)', `${selector} background`)
   }
-  for (const selector of ['.btn-primary', '.c-send']) {
-    assert.equal(backgroundOf(selector), 'var(--accent-fill)', `${selector} background`)
+  for (const selector of ['.btn-danger', '.c-send.stopping']) {
+    assert.equal(declOf(css, selector, 'background'), 'var(--danger-fill)', `${selector} background`)
   }
+})
+
+// 文字级红的四个使用处钉在 --danger-text 上；上传中的占位 chip 钉在 --text2 上。
+test('danger text sits on --danger-text and the uploading chip on --text2', () => {
+  for (const selector of ['.err', '.err-retry', '.sheet-item.danger', '.cs-perm-risky > div:first-child']) {
+    assert.equal(declOf(css, selector, 'color'), 'var(--danger-text)', `${selector} color`)
+  }
+  assert.equal(declOf(css, '.c-chip-uploading', 'color'), 'var(--text2)')
 })

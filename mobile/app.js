@@ -998,6 +998,7 @@
     try {
       var raw = localStorage.getItem(COLLAPSE_KEY)
       var arr = raw ? JSON.parse(raw) : []
+      if (!Array.isArray(arr)) return
       for (var i = 0; i < arr.length; i++) state.collapsed[arr[i]] = true
     } catch (e) {}
   }
@@ -1912,7 +1913,7 @@
         gIdx[ws0.workspaceId] = { key: ws0.workspaceId, name: ws0.title || baseName(ws0.path), items: [] }
       }
       /** @type {any} */
-    var ungrouped = { key: 'ungrouped', name: T.ungrouped, items: [] }
+      var ungrouped = { key: 'ungrouped', name: T.ungrouped, items: [] }
       for (var i = 0; i < rows.length; i++) {
         var s = rows[i]
         var g = gIdx[state.memberOf[s.sessionId]] || ungrouped
@@ -2070,7 +2071,7 @@
       }
     }).catch(function (e) {
       console.error('[archive]', e)
-      toast(T.archiveFail)
+      if (!Rpc.isRpcTimeout(e)) toast(T.archiveFail)
     })
   }
 
@@ -2126,7 +2127,7 @@
             if (state.view === 'list') loadList()
           }).catch(function (e) {
             console.error('[ws delete]', e)
-            toast(T.wsDeleteFail)
+            if (!Rpc.isRpcTimeout(e)) toast(T.wsDeleteFail)
           })
         })
       })
@@ -2157,7 +2158,7 @@
       }).catch(function (e) {
         console.error('[ws rename]', e)
         save.disabled = false
-        toast(T.wsRenameFail)
+        if (!Rpc.isRpcTimeout(e)) toast(T.wsRenameFail)
       })
     })
     acts.appendChild(cancel)
@@ -2476,7 +2477,7 @@
             }).catch(function (e) {
               console.error('[mkdir]', e)
               mk.disabled = false
-              toast(T.dirFail)
+              if (!Rpc.isRpcTimeout(e)) toast(T.dirFail)
             })
           })
           nfForm.appendChild(mk)
@@ -2535,7 +2536,7 @@
         var ws = r && r.workspace
         if (!ws || !ws.workspaceId) { toast(T.wsCreateFail); return }
         return createSessionIn(ws.workspaceId, chosen, true)
-      }).catch(function (e) { console.error('[ws create]', e); toast(T.wsCreateFail) })
+      }).catch(function (e) { console.error('[ws create]', e); if (!Rpc.isRpcTimeout(e)) toast(T.wsCreateFail) })
       return
     }
     createSessionIn(sel ? sel.workspaceId : undefined, chosen, false)
@@ -2561,7 +2562,7 @@
       })
     }).catch(function (e) {
       console.error('[create]', e)
-      toast(T.createFail)
+      if (!Rpc.isRpcTimeout(e)) toast(T.createFail)
       if (rollbackWs && workspaceId) {
         Rpc.rpc('workspace.delete', { workspaceId: workspaceId }).catch(function (e2) { console.error('[ws rollback]', e2) })
       }
@@ -2575,7 +2576,7 @@
   // `submittedAttachments` (rc.1 called it `images`).
   function applyPerm(/** @type {any} */ sid, /** @type {any} */ preset) {
     return Rpc.rpc('commands/execute', { agentId: sid, line: '/permission ' + preset, submittedAttachments: [] })
-      .catch(function (e) { console.error('[permission]', e); toast(T.permFail) })
+      .catch(function (e) { console.error('[permission]', e); if (!Rpc.isRpcTimeout(e)) toast(T.permFail) })
   }
 
   // ══════════════════ chat view (phase 2) ═════════════════════
@@ -2753,9 +2754,8 @@
     var text = textOfBlocks(message && message.content)
     var reason = reasoningOfBlocks(message && message.content)
     var html = text ? renderMd(text) : null
-    if (html) st.body.innerHTML = html
-    else st.body.textContent = text
-    st.body.classList.remove('raw')
+    if (html) { st.body.innerHTML = html; st.body.classList.remove('raw') }
+    else { st.body.textContent = text; st.body.classList.toggle('raw', !!text) } // 渲染器缺席时沿用 live 的纯文本 pre-wrap
     if (reason) {
       // 思考折叠首次用到时才建（生成中可能已用「思考中」标题建过）；定稿后由这里接管。
       var rEl = st.reasonEl
@@ -3497,10 +3497,12 @@
     // O2: desktop keyboards get Enter-to-send. pointer: fine splits the
     // mouse/trackpad world from touch screens, whose virtual keyboards keep
     // Enter as newline; Shift+Enter stays a newline everywhere, Enter inside
-    // an IME composition picks a candidate rather than sends, and while a
-    // reply runs the send button is a stop button, so Enter does nothing.
+    // an IME composition picks a candidate rather than sends (Safari fires
+    // this keydown after compositionend with isComposing already false, so
+    // keyCode 229 is the remaining tell), and while a reply runs the send
+    // button is a stop button, so Enter does nothing.
     input.addEventListener('keydown', function (/** @type {any} */ ev) {
-      if (ev.key !== 'Enter' || ev.shiftKey || ev.isComposing) return
+      if (ev.key !== 'Enter' || ev.shiftKey || ev.isComposing || ev.keyCode === 229) return
       var mq = window.matchMedia && window.matchMedia('(pointer: fine)')
       if (!mq || !mq.matches) return
       ev.preventDefault()
@@ -3529,7 +3531,7 @@
     Rpc.rpc('session.models', {}).then(function (v) {
       state.modelCatalog = v
       paintModelSeat()
-    }).catch(function () {})
+    }).catch(function (e) { console.error('[models]', e) }) // 席位失败不打扰用户，但 then 里的异常要可见
   }
 
   // 当前模型 = follow 快照投影 modelSelection 的 next||lastUsed
@@ -3690,7 +3692,7 @@
           }
         }, T.download)
       })
-      .catch(function (e) { console.error('[wslist]', e); toast(T.downloadFail) })
+      .catch(function (e) { console.error('[wslist]', e); if (!Rpc.isRpcTimeout(e)) toast(T.downloadFail) })
   }
 
   function downloadFile(/** @type {any} */ sessionId, /** @type {any} */ name) {
@@ -3699,6 +3701,10 @@
     toast(T.downloadStart)
     // readBytes 走 multipart/form-data：metadata 是 JSON 信封，字节在独立 part 里
     // （envelope.attachments[0].part），不是普通 JSON 响应。
+    // 等待上限与上传对齐（Rpc.UPLOAD_TIMEOUT_MS）：到点中止并提示，服务端无响应时
+    // 「开始下载」不再是最后一条反馈；响应到达即解除，之后读流不再计时。
+    var ctrl = new AbortController()
+    var timer = setTimeout(function () { ctrl.abort(); toast(T.downloadFail) }, Rpc.UPLOAD_TIMEOUT_MS)
     fetch('/api/workspaceFiles/readBytes', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -3706,8 +3712,10 @@
         type: 'client-request', rpcId: Rpc.rpcId(), method: 'workspaceFiles/readBytes',
         payload: { args: { workspaceFileScopeId: sessionId, path: name, options: {} } },
       }),
+      signal: ctrl.signal,
     })
       .then(function (r) {
+        clearTimeout(timer)
         if (r.status === 401) { gotoLogin(); throw new Error('unauthorized') }
         if (!r.ok) throw new Error('HTTP ' + r.status)
         var ct = (r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase()
@@ -3747,7 +3755,12 @@
         a.remove()
         setTimeout(function () { URL.revokeObjectURL(u) }, 1500)
       })
-      .catch(function (e) { console.error('[download]', e); toast(T.downloadFail) })
+      .catch(function (e) {
+        clearTimeout(timer)
+        console.error('[download]', e)
+        // 超时已由定时器提示过；中止只取消等待，不重复提示。
+        if (!ctrl.signal.aborted) toast(T.downloadFail)
+      })
   }
 
   // 【交互层】模型与推理等级面板
@@ -3761,8 +3774,9 @@
     for (var gi = 0; gi < groups.length && !reasoning; gi++) {
       var g = groups[gi]
       if (g.id !== cur.provider) continue
-      for (var mi = 0; mi < g.models.length; mi++) {
-        var m = g.models[mi]
+      var models = g.models || []
+      for (var mi = 0; mi < models.length; mi++) {
+        var m = models[mi]
         if ((m.model || m.id) === cur.model && m.reasoning) { reasoning = m.reasoning; break }
       }
     }
@@ -4392,11 +4406,15 @@
     var h = location.hash || '#/'
     var m = h.match(/^#\/s\/(.+)$/)
     if (m) {
+      // 手改成畸形编码（如 %E0%A4%A）时 decodeURIComponent 会抛 URIError，路由中断
+      // 停在旧视图；按无会话处理，落回列表。
+      var sid
+      try { sid = decodeURIComponent(m[1]) } catch (e) { history.replaceState(null, '', '#/'); route(); return }
       // 离开列表：没落地的搜索焦点还原作废（回来时不该被抢焦点）。
       pendingSearchSel = null
       state.view = 'chat'
       chat = /** @type {any} */ (null)
-      openChat(decodeURIComponent(m[1]))
+      openChat(sid)
     } else {
       state.view = 'list'
       chat = /** @type {any} */ (null)

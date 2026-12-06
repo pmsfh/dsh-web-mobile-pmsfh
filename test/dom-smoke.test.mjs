@@ -76,6 +76,7 @@ const ARCHIVED = ['s5']
 // opts.rpcHang：路径后缀列表，命中的 RPC 永不返回，直到 fetch 收到中止信号。
 // opts.longTimerMs：把 app.js 里 60 秒及以上的定时器缩到这个毫秒数（只用来测超时）。
 // opts.timerLog：数组，记下 app.js 每个 setTimeout 的原始时长（用来分辨不同请求的上限）。
+// opts.noMarkdown：不注入 vendor 的 markdown-it，测 app.js 的纯文本回落路径。
 function createApp(opts = {}) {
   const errors = []
   const virtualConsole = new VirtualConsole()
@@ -144,8 +145,10 @@ function createApp(opts = {}) {
     context.__timerLog = opts.timerLog || []
     vm.runInContext(`(function () { var real = setTimeout; setTimeout = function (fn, ms) { __timerLog.push(ms); return real(fn, ${opts.longTimerMs ? `ms >= 60000 ? ${Number(opts.longTimerMs)} : ms` : 'ms'}) } })()`, context)
   }
-  vm.runInContext(mdSource, context, { filename: mdPath })
-  vm.runInContext(cjkSource, context, { filename: cjkPath })
+  if (!opts.noMarkdown) {
+    vm.runInContext(mdSource, context, { filename: mdPath })
+    vm.runInContext(cjkSource, context, { filename: cjkPath })
+  }
   vm.runInContext(appSource, context, { filename: appPath })
 
   const ws = WS.instances[0]
@@ -324,7 +327,8 @@ test('a hung RPC is cut off at the timeout and the page says so; a timely one is
   assert.equal(timely.document.querySelector('.mtoast.show'), null)
   assert.equal(timely.calls.find((c) => c.path.endsWith('/api/session/modelCatalog')).signal.aborted, false)
   assert.deepEqual(timely.errors, [])
-  assert.deepEqual(hung.errors, [])
+  // 模型目录的超时与其它调用点一样留一条 console 记录（席位本身仍静默，不弹第二条提示）。
+  assert.deepEqual(hung.errors.filter((e) => !String(e).startsWith('[models]')), [])
 })
 
 test('an upload waits its own 300 seconds, and its timeout is announced once', async (t) => {
@@ -2510,6 +2514,118 @@ test('Enter sends on fine pointers; shift, IME composition and coarse pointers k
   await sleep(60)
   assert.equal(sent(), 1, 'a coarse pointer keeps Enter as newline')
   assert.equal(input.value, 'not yet')
+
+  // Safari 变体：compositionend 之后才派发 keydown，isComposing 已是 false，
+  // 只有 keyCode 229 还带着输入法的痕迹——同样不能发送。
+  fine(true)
+  const safariIme = new app.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
+  Object.defineProperty(safariIme, 'isComposing', { value: false })
+  Object.defineProperty(safariIme, 'keyCode', { value: 229 })
+  input.dispatchEvent(safariIme)
+  await sleep(60)
+  assert.equal(sent(), 1, 'the Safari post-composition Enter (keyCode 229) does not send')
+  assert.equal(input.value, 'not yet')
+  assert.deepEqual(app.errors, [])
+})
+
+test('a timed-out archive is announced once, like the upload', async (t) => {
+  const app = createApp({ rpcHang: ['/api/workspace/archiveSession'], longTimerMs: 20 })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  const toasts = watchToasts(app)
+  const row = [...app.document.querySelectorAll('.srow')].find((node) => node.querySelector('.t').textContent === 'Beta')
+  row.querySelector('.go').click()
+  await waitFor(() => app.document.querySelector('.sheet-title'))
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((node) => node.textContent.includes('Archive')).click()
+  const archiveCall = () => app.calls.find((c) => c.path.endsWith('/api/workspace/archiveSession'))
+  await waitFor(() => archiveCall() && archiveCall().signal.aborted)
+  await sleep(60)
+  // 超时提示由 rpc() 统一给出一次；归档自己的「失败」文案不再叠上来。
+  assert.deepEqual(toasts, ['Request timed out, please retry'])
+  assert.deepEqual(app.errors.filter((e) => !String(e).startsWith('[archive]')), [])
+})
+
+test('a malformed session hash falls back to the list instead of stalling the router', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  // %E0%A4%A 是截断的 UTF-8 序列，decodeURIComponent 对它抛 URIError。
+  app.window.location.hash = '#/s/%E0%A4%A'
+  await sleep(80)
+  assert.equal(app.window.location.hash, '#/', 'the bad hash is replaced by the list route')
+  assert.ok(app.document.querySelector('.search-input'), 'the list is rendered')
+  assert.equal(app.document.querySelector('.chat'), null)
+  assert.deepEqual(app.errors, [])
+})
+
+test('a provider group without a models list does not break the model seat', async (t) => {
+  const app = createApp({ rpc: { '/api/session/modelCatalog': () => ({ groups: [{ id: 'p' }] }) } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  app.ws.emit('sf-s1', {
+    type: 'snapshot', header: { running: false }, cursor: 10, hasMore: false,
+    projections: { values: { modelSelection: { next: { provider: 'p', model: 'm1' } } } },
+    records: [],
+  })
+  await waitFor(() => app.document.querySelector('.c-input'))
+  await waitFor(() => app.calls.some((c) => c.path.endsWith('/api/session/modelCatalog')))
+  await sleep(60)
+  assert.equal(app.document.querySelector('.hd .hd-model').textContent, 'm1', 'the seat falls back to the raw model name')
+  // 目录到达后的重绘若在 modelSeatLabel 里抛错，会被 buildComposer 的 catch 记下：
+  // 这条断言钉的是 `|| []` 分支走通，而不只是文案恰好已经是 m1。
+  assert.deepEqual(app.errors, [])
+})
+
+test('without markdown-it, a finalized message keeps its line breaks', async (t) => {
+  // noMarkdown：harness 不注入 vendor 渲染器，定稿走纯文本回落，.md 带 raw 类。
+  const app = createApp({ noMarkdown: true })
+  t.after(() => app.dom.window.close())
+  await openChat(app)
+  const now = Date.now()
+  app.ws.emit('sf-s1', { type: 'snapshot', header: { running: false }, cursor: 10, hasMore: false, projections: { values: {} }, records: [
+    { event: { seq: 11, type: 'assistant/message', time: now, data: { turn: 1, step: 1, message: { content: [{ type: 'text', text: 'line one\nline two\nline three' }] } } } },
+  ] })
+  await waitFor(() => app.document.querySelector('.msg.assistant .md'))
+  const body = app.document.querySelector('.msg.assistant .md')
+  assert.ok(body.classList.contains('raw'), 'the fallback marks the body as raw text')
+  assert.equal(app.document.querySelector('.msg.assistant').classList.contains('live'), false, 'the step is finalized, .live is gone')
+  assert.equal(app.window.getComputedStyle(body).whiteSpace, 'pre-wrap', 'line breaks survive finalize without the renderer')
+  assert.equal(body.textContent, 'line one\nline two\nline three')
+  assert.deepEqual(app.errors, [])
+})
+
+test('a download that never answers is cut off at the upload timeout and said so once', async (t) => {
+  const app = createApp({
+    rpc: { 'workspaceFiles/list': () => ({ entries: [{ name: 'a.txt', type: 'file' }] }) },
+    rpcHang: ['/api/workspaceFiles/readBytes'], longTimerMs: 20,
+  })
+  t.after(() => app.dom.window.close())
+  await openChat(app)
+  app.ws.emit('sf-s1', { type: 'snapshot', header: { running: false }, cursor: 10, hasMore: false, projections: { values: {} }, records: [] })
+  await waitFor(() => app.document.querySelector('.c-attach'))
+  app.document.querySelector('.c-attach').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('Download')).click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  const toasts = watchToasts(app)
+  app.document.querySelector('.sheet .sheet-item').click()
+  const call = () => app.calls.find((c) => c.path.endsWith('/api/workspaceFiles/readBytes'))
+  await waitFor(() => call() && call().signal.aborted)
+  await sleep(60)
+  // 开始反馈一次，超时由定时器提示一次；中止后的 catch 不再叠一条。
+  assert.deepEqual(toasts, ['Download started', 'Download failed'])
+  assert.deepEqual(app.errors.filter((e) => !String(e).includes('[download]')), [])
+})
+
+test('a corrupted collapse archive is ignored on load, not replayed as group keys', async (t) => {
+  const app = createApp({ storage: { 'dsh-web-mobile-pmsfh:collapsed': '"garbage"' } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  // 字符串不是数组：若逐字符当成键读进来，下一次保存会把它们一起落盘。
+  app.document.querySelector('.ws-head').click()
+  await waitFor(() => app.document.querySelector('.ws-group.folded'))
+  assert.deepEqual(JSON.parse(app.window.localStorage.getItem('dsh-web-mobile-pmsfh:collapsed')), ['w1'])
   assert.deepEqual(app.errors, [])
 })
 

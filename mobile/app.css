@@ -497,7 +497,8 @@ html, body {
 }
 
 .msg.assistant.live { opacity: 0.85; }
-.msg.assistant.live .md.raw { white-space: pre-wrap; }
+/* 渲染器缺席时的纯文本回落：live 阶段与定稿后都要保留换行（finalize 会摘掉 .live）。 */
+.msg.assistant .md.raw { white-space: pre-wrap; }
 /* Reasoning-only step: keep the fold, hide the body. The bubble box itself
    is gone since S3 made assistant messages full-width and chrome-less. */
 .msg.assistant.bare .md { display: none; }

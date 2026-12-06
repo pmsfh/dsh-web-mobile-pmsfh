@@ -73,8 +73,12 @@
       createWsAndSession: '创建工作区并开会话',
       wsPendingBadge: '新建',
       wsSection: '工作区',
+      wsDefaultName: '默认工作区',
       ungrouped: '未分组',
       permTitle: '权限',
+      permReadOnly: '仅可查看',
+      permWorkspaceWrite: '工作区内修改',
+      permFullAccess: '完全权限',
       permReadOnlyDesc: '只读，无法修改文件',
       permWorkspaceWriteDesc: '可写入工作区与允许的临时目录；越界操作需审批',
       permFullAccessDesc: '完全文件访问，无需审批确认',
@@ -231,8 +235,12 @@
       createWsAndSession: 'Create workspace and session',
       wsPendingBadge: 'New',
       wsSection: 'Workspace',
+      wsDefaultName: 'default',
       ungrouped: 'Ungrouped',
       permTitle: 'Permission',
+      permReadOnly: 'Read Only',
+      permWorkspaceWrite: 'Workspace Write',
+      permFullAccess: 'Full access',
       permReadOnlyDesc: 'Read-only, cannot modify files',
       permWorkspaceWriteDesc: 'Write inside the workspace and permitted temporary directories; wider retries require approval',
       permFullAccessDesc: 'Full file access without approval prompts',
@@ -987,7 +995,7 @@
 
   /** @param {string} [p] @returns {string} */
   function baseName(p) {
-    if (!p) return zh ? '默认工作区' : 'default'
+    if (!p) return T.wsDefaultName
     var parts = String(p).replace(/\/+$/, '').split('/')
     return parts[parts.length - 1] || p
   }
@@ -2208,14 +2216,13 @@
   function permLabel(/** @type {any} */ value) {
     // Same product labels as the official UI in both languages; the wire
     // values (read-only / workspace-write / danger-full-access) never change.
-    if (zh) {
-      if (value === 'danger-full-access') return '完全权限'
-      if (value === 'read-only') return '仅可查看'
-      if (value === 'workspace-write') return '工作区内修改'
-      return String(value)
+    // 标签住在词条表（i18n-keys 守卫对账）；wire 值不在表内时按原文显示。
+    switch (value) {
+      case 'read-only': return T.permReadOnly
+      case 'workspace-write': return T.permWorkspaceWrite
+      case 'danger-full-access': return T.permFullAccess
+      default: return String(value)
     }
-    if (value === 'danger-full-access') return 'Full access'
-    return value.split('-').map(function (/** @type {any} */ w) { return w.charAt(0).toUpperCase() + w.slice(1) }).join(' ')
   }
 
   function createSession() {

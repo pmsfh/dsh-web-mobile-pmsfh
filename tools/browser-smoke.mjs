@@ -2,7 +2,7 @@
 /**
  * 无凭证浏览器冒烟：用真实 Chromium 载入 mobile/ 页面，桩掉 fetch 与
  * WebSocket，不连接真实 DSH、不需要账号。覆盖 320/390、浅/暗、空态、
- * 会话、附件面板与审批主按钮对比度；供 check.yml 的 browser job 使用。
+ * 会话、附件面板、审批主按钮与危险确认按钮对比度；供 check.yml 的 browser job 使用。
  *
  * 退出码：0 全通过，1 有失败，2 找不到 Chrome。
  * 可选：CHROME_PATH、CHROME_NO_SANDBOX=1。
@@ -355,6 +355,31 @@ async function runCase(browser, base, { label, viewport, scheme, empty = false }
       check(`${label} 有历史后的新回合思考占位`, await page.locator('.thinking').count() === 1)
     } else {
       skip(`${label} 有历史后的新回合思考占位`, '当前源码还没有思考占位')
+    }
+
+    // 危险确认按钮：设置 → 退出登录。jsdom 不能模拟 prefers-color-scheme，
+    // 级联用例只覆盖浅色；这里按当前 scheme 读真实计算值，暗色再钉实心底。
+    const menu = page.locator('.hd button', { hasText: '⋯' })
+    if (await menu.count()) {
+      await menu.first().click()
+      await page.waitForSelector('.sheet .sheet-item.danger', { timeout: 5000 })
+      await page.click('.sheet .sheet-item.danger')
+      await page.waitForSelector('.cs-confirm .btn-danger', { timeout: 5000 })
+      const danger = await page.evaluate(() => {
+        const node = document.querySelector('.cs-confirm .btn-danger')
+        const style = getComputedStyle(node)
+        return { fg: style.color, bg: style.backgroundColor }
+      })
+      const dangerRatio = contrast(parseRgb(danger.fg), parseRgb(danger.bg))
+      check(`${label} 危险确认按钮对比度`, dangerRatio >= 4.5, `${dangerRatio.toFixed(2)}:1 (${danger.bg})`)
+      if (scheme === 'dark') {
+        check(`${label} 危险确认按钮暗色实心底`, danger.bg === 'rgb(220, 38, 38)', danger.bg)
+      }
+      await page.click('.cs-confirm .btn-ghost')
+      await page.keyboard.press('Escape')
+      await page.waitForSelector('.sheet', { state: 'detached', timeout: 5000 }).catch(() => {})
+    } else {
+      skip(`${label} 危险确认按钮`, '当前视图没有设置入口')
     }
 
     check(`${label} console`, errors.length === 0, errors.join(' | '))

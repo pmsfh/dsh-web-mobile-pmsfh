@@ -202,6 +202,9 @@ dsh-web-mobile-pmsfh/
 - 附件走官方对话附件通道，不写入工作区；工作区文件只读
 - 依赖 DSH 内部接口，没有稳定承诺：端点签名变动会使相应功能不可用，
   需等插件适配
+- CSP 未启用 Trusted Types：聊天正文经 markdown-it 渲染后由 app.js 的
+  innerHTML 赋值上屏，安全依赖渲染前白名单（validateLink）与转义，而非
+  运行时策略；渲染链具备 trusted-types 适配前不开 require-trusted-types-for
 - 建议单用户使用：DSH 本身没有多账号区分，多用户共用要自己在外面做隔离
 
 ## 更新

@@ -307,6 +307,11 @@ plugin adapts (see Compatibility).
 - The plugin consumes DSH-internal endpoints with no stability promise: an
   endpoint signature change breaks the affected features until the plugin
   adapts
+- Trusted Types are not enabled in the CSP: chat content is rendered by
+  markdown-it and attached via innerHTML assignments in app.js; safety relies
+  on render-time whitelisting (validateLink) and escaping rather than a
+  runtime policy. require-trusted-types-for stays off until the rendering
+  chain ships trusted-types support
 - Single-user use is recommended: DSH itself does not separate accounts, so a
   shared deployment needs isolation in front
 

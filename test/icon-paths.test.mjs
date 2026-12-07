@@ -1,4 +1,4 @@
-// 图标几何防线：14 个图标工厂的 SVG path 字面量是纯数据，没有渲染断言会
+// 图标几何防线：15 个图标工厂的 SVG path 字面量是纯数据，没有渲染断言会
 // 钉住它们——改坏一个坐标、删掉一条 path、把某个工厂从导出表摘掉，现有的
 // 「有 svg / aria-hidden」断言全绿，图标只会在真机上画成错形或缺一笔。
 // 这里把每个工厂的 path 序列按顺序钉死（值 + 顺序），同时对账导出表。
@@ -34,6 +34,9 @@ const ICON_PATHS = {
     'M12 17v5',
     'M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z',
   ],
+  // 停止方块是实心 rect，不走 svgPath：空序列钉住「无 path 字面量」这个事实，
+  // rect 的几何由 dom-smoke 的运行态断言（c-send.stopping svg > rect）守着。
+  stopIcon: [],
   pencilIcon: [
     'M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z',
   ],
@@ -121,4 +124,14 @@ test('every icon factory calls svgIcon so aria-hidden is applied uniformly', () 
     .filter(([, body]) => !/return svgIcon\(/.test(body))
     .map(([name]) => name)
   assert.deepEqual(missing, [], `这些工厂没有走 svgIcon（会漏 aria-hidden）: ${missing.join(', ')}`)
+})
+
+// stopIcon 是唯一的 rect 工厂：几何同样钉死（值 + 顺序），改坐标必须过这里。
+test('stopIcon draws exactly the pinned rect', () => {
+  const body = sliceOf('stopIcon', factories.findIndex((m) => m[1] === 'stopIcon'))
+  const attrs = {}
+  for (const [, k, v] of body.matchAll(/rect\.setAttribute\('(\w+)', '([^']*)'\)/g)) attrs[k] = v
+  assert.deepEqual(attrs, {
+    x: '7', y: '7', width: '10', height: '10', rx: '1.5', fill: 'currentColor',
+  }, 'stopIcon 的 rect 几何与钉住的值不一致')
 })

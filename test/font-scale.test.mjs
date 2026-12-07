@@ -26,7 +26,7 @@ function declarationsBySelector() {
 const FIXED = [
   '.hd', '.hd h1', '.hd button', '.hd .back', '.hd .pending', '.hd .hd-model',
   '.ws-chev', '.ws-count', '.srow .go', '.ws-empty-cta', '.ws-menu',
-  '.jump-down', '.tsep', '.msg.user .mt', '.stopped', '.chatnote',
+  '.jump-wrap', '.jump-glyph', '.tsep', '.msg.user .mt', '.stopped', '.chatnote',
   '.c-attach', '.c-send', '.c-chip', '.c-chip-x',
   '.sheet-close', '.sheet-title', '.sheet-sec', '.sheet-empty',
   '.sheet-back', '.sheet-nav-title', '.si-value', '.si-chev',

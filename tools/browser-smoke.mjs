@@ -233,12 +233,14 @@ async function runCase(browser, base, { label, viewport, scheme, empty = false }
           const r = node.getBoundingClientRect()
           return { w: r.width, h: r.height }
         }
-        return { go: rect('.srow .go'), ws: rect('.ws-menu') }
+        return { go: rect('.srow .go'), ws: rect('.ws-menu'), head: rect('.ws-head') }
       })
       check(`${label} 行内⋯命中区`, !!glyph.go && glyph.go.h >= 43.5 && glyph.go.w >= 32 && glyph.go.w <= 40,
         glyph.go ? `${glyph.go.w.toFixed(1)}×${glyph.go.h.toFixed(1)}` : 'missing')
       check(`${label} 工作区⋯命中区`, !!glyph.ws && glyph.ws.h >= 43.5 && glyph.ws.w >= 30 && glyph.ws.w <= 38,
         glyph.ws ? `${glyph.ws.w.toFixed(1)}×${glyph.ws.h.toFixed(1)}` : 'missing')
+      check(`${label} 工作区组头命中区`, !!glyph.head && glyph.head.h >= 43.5,
+        glyph.head ? `${glyph.head.w.toFixed(1)}×${glyph.head.h.toFixed(1)}` : 'missing')
     }
 
     if (HAS_SEARCH && !empty) {
@@ -300,6 +302,39 @@ async function runCase(browser, base, { label, viewport, scheme, empty = false }
         attachIcon ? `${attachIcon.width}x${attachIcon.height}` : 'missing')
     } else {
       skip(`${label} 附件按钮图标`, '当前源码还没有 SVG 图标')
+    }
+
+    // 触控 44×44（#34 复审-3）：命中区 = 元素 rect ∪ ::before 扩展区，在真实
+    // Chromium 里量，不只量元素自身（伪元素不在 getBoundingClientRect 里）。
+    const touch = await page.evaluate(() => {
+      function hit(sel) {
+        const node = typeof sel === 'string' ? document.querySelector(sel) : sel
+        if (!node) return null
+        const r = node.getBoundingClientRect()
+        const s = getComputedStyle(node, '::before')
+        let w = r.width
+        let h = r.height
+        if (s.content && s.content !== 'none') {
+          const top = Math.max(0, -parseFloat(s.top) || 0)
+          const bottom = Math.max(0, -parseFloat(s.bottom) || 0)
+          const left = Math.max(0, -parseFloat(s.left) || 0)
+          const right = Math.max(0, -parseFloat(s.right) || 0)
+          w = Math.max(w, r.width + left + right)
+          h = Math.max(h, r.height + top + bottom)
+        }
+        return { w, h }
+      }
+      return {
+        back: hit('.hd .back'),
+        menu: hit([...document.querySelectorAll('.hd button')].find((b) => b.textContent.includes('⋯'))),
+        attach: hit('.c-attach'),
+        send: hit('.c-send'),
+        jump: (() => { const j = document.querySelector('.jump-wrap'); if (!j) return null; j.classList.add('on'); return hit(j) })(),
+      }
+    })
+    for (const [name, box] of [['返回钮', touch.back], ['菜单钮', touch.menu], ['附件钮', touch.attach], ['发送钮', touch.send], ['回底钮', touch.jump]]) {
+      check(`${label} 触控44 ${name}`, !!box && box.w >= 43.5 && box.h >= 43.5,
+        box ? `${box.w.toFixed(1)}×${box.h.toFixed(1)}` : 'missing')
     }
 
     await page.click('.c-attach')

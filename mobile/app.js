@@ -87,7 +87,8 @@
       createWhyWs: '先选工作区',
       createWhyNewWs: '先新建工作区',
       close: '关闭',
-      permFail: '权限设置失败，将使用默认权限',
+      permFail: '权限设置失败，请重试',
+      createRetry: '重试创建',
       createFail: '创建失败',
       faTitle: '确认启用完全权限？',
       faDesc: '启用完全权限后，新会话将减少确认步骤，并且可以直接执行更多操作，包括敏感操作、文件修改或外部命令。仅建议在你信任后续任务时使用。',
@@ -176,6 +177,8 @@
       rpcTimeout: '请求超时，请重试',
       sessionActions: '会话操作',
       archive: '归档此会话',
+      archiveTitle: '归档会话？',
+      archiveDesc: '归档后会话从列表移除，移动页暂无恢复入口。',
       archived: '已归档',
       archiveFail: '归档失败',
       pin: '置顶',
@@ -249,7 +252,8 @@
       createWhyWs: 'Pick a workspace first',
       createWhyNewWs: 'Create a workspace first',
       close: 'Close',
-      permFail: 'Permission setup failed; session uses the default',
+      permFail: 'Permission setup failed; try again',
+      createRetry: 'Retry creation',
       createFail: 'Failed to create',
       faTitle: 'Enable Full access?',
       faDesc: 'Full access lets new sessions reduce confirmation steps and perform more actions directly, including sensitive operations, file changes, or external commands. Only use it when you trust subsequent tasks.',
@@ -338,6 +342,8 @@
       rpcTimeout: 'Request timed out, please retry',
       sessionActions: 'Session actions',
       archive: 'Archive this session',
+      archiveTitle: 'Archive session?',
+      archiveDesc: 'The session leaves the list once archived; there is no restore entry on mobile yet.',
       archived: 'Archived',
       archiveFail: 'Archive failed',
       pin: 'Pin to top',
@@ -414,7 +420,18 @@
         var src = token.attrGet('src') || ''
         if (!/^https?:/i.test(src)) return self.renderToken(tokens, idx, options)
         var alt = self.renderInlineAsText(token.children || [], options, env)
-        return '<a href="' + md.utils.escapeHtml(src) + '" rel="noopener noreferrer">' + md.utils.escapeHtml(alt || src) + '</a>'
+        return '<a href="' + md.utils.escapeHtml(src) + '" target="_blank" rel="noopener noreferrer">' + md.utils.escapeHtml(alt || src) + '</a>'
+      }
+      // 外链在新标签打开（#34-3）：当前页导航会丢掉会话视图与面板状态。
+      // rel 阻断 window.opener；mailto 交给系统处理，不另开标签。
+      // 规则键是 link_open（markdown-it 按 token 名分发，没有 link 键）。
+      md.renderer.rules.link_open = function (/** @type {any} */ tokens, /** @type {any} */ idx, /** @type {any} */ options, /** @type {any} */ env, /** @type {any} */ self) {
+        var href = tokens[idx].attrGet('href') || ''
+        if (/^https?:/i.test(href)) {
+          tokens[idx].attrSet('target', '_blank')
+          tokens[idx].attrSet('rel', 'noopener noreferrer')
+        }
+        return self.renderToken(tokens, idx, options)
       }
     }
   } catch (e) { console.error('[md init]', e) }
@@ -1503,12 +1520,13 @@
   // 助手只在这块内部互相引用，外部 16 处调用点一律走 Icons.<名字>()。
   var Icons = (function () {
     var SVG_NS = 'http://www.w3.org/2000/svg'
-    /** @param {(svg: any) => void} build @returns {any} */
-    function svgIcon(build) {
+    /** @param {(svg: any) => void} build @param {number} [size] @returns {any} */
+    function svgIcon(build, size) {
       var svg = /** @type {SVGElement} */ (document.createElementNS(SVG_NS, 'svg'))
+      size = size || 22
       svg.setAttribute('viewBox', '0 0 24 24')
-      svg.setAttribute('width', '22')
-      svg.setAttribute('height', '22')
+      svg.setAttribute('width', String(size))
+      svg.setAttribute('height', String(size))
       svg.setAttribute('fill', 'none')
       svg.setAttribute('stroke', 'currentColor')
       svg.setAttribute('stroke-width', '2')
@@ -1567,6 +1585,20 @@
         svgPath(svg, 'M12 17v5')
         svgPath(svg, 'M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z')
       })
+    }
+    // 停止方块是实心 rect，不走 svgPath；画布缩到 14 贴住原 ■ 字形的视觉
+    // 大小（#34-6）。保持 return svgIcon 形态，icon-paths 防线按返回形态判定。
+    function stopIcon() {
+      return svgIcon(function (svg) {
+        var rect = document.createElementNS(SVG_NS, 'rect')
+        rect.setAttribute('x', '7')
+        rect.setAttribute('y', '7')
+        rect.setAttribute('width', '10')
+        rect.setAttribute('height', '10')
+        rect.setAttribute('rx', '1.5')
+        rect.setAttribute('fill', 'currentColor')
+        svg.appendChild(rect)
+      }, 14)
     }
     function pencilIcon() {
       return svgIcon(function (svg) {
@@ -1628,6 +1660,7 @@
       chatIcon: chatIcon,
       archiveIcon: archiveIcon,
       pinIcon: pinIcon,
+      stopIcon: stopIcon,
       pencilIcon: pencilIcon,
       trashIcon: trashIcon,
       folderIcon: folderIcon,
@@ -2063,6 +2096,14 @@
   // 进来的会话历史栈里没有应用内上一条，history.back() 会退到应用外把页
   // 面卸载（250ms 兜底来不及救），所以这里不用返回键的后退路径。
   function archiveSession(/** @type {any} */ id) {
+    // 归档加确认（#34-1）：移动页没有已归档视图或恢复入口，误触代价与删除
+    // 工作区同级；列表长按面板与会话页菜单两条入口都在这里汇合。
+    confirmDialog(T.archiveTitle, T.archiveDesc, T.archive, function () { archiveSessionNow(id) })
+  }
+
+  // 归档的执行段：入口确认走上面的确认框；权限落定中途取消的空会话清理
+  // 不再二次确认（用户刚取消一个面板，再弹确认是打断），直接执行。
+  function archiveSessionNow(/** @type {any} */ id) {
     Rpc.rpc('workspace.archiveSession', { sessionId: id }).then(function (v) {
       var ids = (v && v.archivedSessionIds) || []
       state.archived = Object.create(null)
@@ -2281,6 +2322,49 @@
     // 权限默认「工作区内修改」：必选项不再强制多点一次，想改再点。
     /** @type {any} */
     var chosen = { ws: pendingWs ? { pendingPath: pendingWs.pendingPath } : null, perm: keepPerm || 'workspace-write' } // ws: payload fragment; perm: preset value
+    // buildSheet 每次重建节点；落定失败的重试要跨重建引用最新按钮。
+    /** @type {any} */ var createBtn = null
+    /** @type {any} */ var createHint = null
+    /** @type {any} */ var createdSid = null // 权限落定失败后已建的会话：重试只重落权限，不再新建
+    /** @type {any} */ var createdWsId = null // 本次新建的工作区：取消/建失败时回滚
+    /** @type {boolean} */ var landed = false // 落定成功置位：之后 closeSheet 是正常进入，不算取消
+    /** @type {boolean} */ var cancelled = false // 面板被关：在途请求回来后按取消清理，别再导航
+    /** @type {boolean} */ var creating = false // 在途守卫：双击/连点不再重复建会话
+    var hooks = {
+      onCreated: function (/** @type {any} */ sid) { createdSid = sid },
+      onWorkspaceCreated: function (/** @type {any} */ wid) { createdWsId = wid },
+      onLanded: function () { landed = true },
+      // 取消状态与孤儿清理经 hooks 进出：doCreate/createSessionIn/landPerm
+      // 是模块级函数，读不到面板闭包里的 cancelled/createdSid/createdWsId。
+      isCancelled: function () { return cancelled },
+      // 取消清理的统一收口（#34 二轮-1）：归档已建的会话、回滚本次新建的工作
+      // 区；标记取走即清，调用两次也只各发一次 RPC。
+      cancelCleanup: function () {
+        var sid = createdSid; createdSid = null
+        var wid = createdWsId; createdWsId = null
+        if (sid) archiveSessionNow(sid)
+        if (wid) Rpc.rpc('workspace.delete', { workspaceId: wid }).catch(function (/** @type {any} */ e2) { console.error('[ws rollback]', e2) })
+      },
+      // 落定失败留在面板（#34-2）：按钮变重试，提示行常驻说明（toast 会消失）。
+      // 会话已建在原工作区，切了工作区重试也不会生效——把工作区选项锁住。
+      onLandFail: function () {
+        creating = false
+        if (!createBtn || !createHint) return
+        createBtn.disabled = false
+        createBtn.textContent = T.createRetry
+        createHint.textContent = T.permFail
+        createHint.style.display = ''
+        if (sheetEl) {
+          var wss = sheetEl.querySelectorAll('.cs-ws')
+          for (var i = 0; i < wss.length; i++) wss[i].disabled = true
+        }
+      },
+      // session.create 或 workspace.create 失败：恢复创建钮，留在面板可再试。
+      onCreateFail: function () {
+        creating = false
+        if (createBtn && !cancelled) createBtn.disabled = false
+      },
+    }
     buildSheet(state.workspaces)
 
     function buildSheet(/** @type {any} */ wss) {
@@ -2337,19 +2421,36 @@
           })(PERMS[j])
         }
 
-        var createBtn = el('button', 'btn-primary cs-create')
-        createBtn.disabled = true
-        createBtn.textContent = kind === 'workspace' ? T.createWsAndSession : T.create
-        createBtn.addEventListener('click', function () {
-          if (!chosen.perm) return
-          closeSheet()
-          doCreate(chosen)
+        var createBtn2 = el('button', 'btn-primary cs-create')
+        createBtn = createBtn2
+        createBtn2.disabled = true
+        createBtn2.textContent = kind === 'workspace' ? T.createWsAndSession : T.create
+        createBtn2.addEventListener('click', function () {
+          if (!chosen.perm || creating) return
+          // 在途守卫：点击即禁用，失败/落定失败由 hooks 恢复（#34 复审-2）。
+          creating = true
+          createBtn2.disabled = true
+          // 面板不再在点击时就关（#34-2）：权限落定成功才关面板进会话，
+          // 失败留在面板重试；重试复用同一 sessionId，不再新建。
+          if (createdSid) { landPerm(createdSid, chosen.perm, hooks); return }
+          doCreate(chosen, hooks)
         })
         // C3: state why the create button is disabled instead of leaving a
         // silent grey control; the hint clears as soon as it unlocks.
-        var createHint = el('div', 'cs-create-hint', T.createWhy)
-        sheet.appendChild(createHint)
-        sheet.appendChild(createBtn)
+        var createHint2 = el('div', 'cs-create-hint', T.createWhy)
+        createHint = createHint2
+        sheet.appendChild(createHint2)
+        sheet.appendChild(createBtn2)
+        // 权限落定中途关面板（把手/Esc/遮罩/返回）视为取消：置位标记，在途
+        // 请求回来后在各自 await 点清理（归档刚建的会话/回滚新建的工作区），
+        // 不再导航；无在途请求时这里直接清尾，别把孤儿会话留在服务端。
+        // 落定成功路径由 landed 短路，不会走到这里（#34-2、#34 复审-1）。
+        sheetEl.__sheetCancel = function () {
+          if (landed) return // 落定成功后的关面板是正常进入，不算取消
+          cancelled = true
+          // 会话与本次新建的工作区一并清理（#34 二轮-1）：cleanup 幂等。
+          hooks.cancelCleanup()
+        }
         // Auto-select the freshly created workspace AFTER createBtn exists
         // (pickWs touches createBtn via refresh()). A pending directory is
         // preselected the same way but only materializes on create.
@@ -2362,6 +2463,9 @@
         refresh()
 
         function pickWs(/** @type {any} */ btn, /** @type {any} */ payload, /** @type {any} */ path) {
+          // 落定失败后的重试只作用于已建的旧会话（#34 复审-8）：切工作区不
+          // 会有任何效果，直接忽略（选项已被 onLandFail 整排禁用，双保险）。
+          if (createdSid) return
           chosen.ws = payload
           chosen.wsPath = path
           mark(btn, 'cs-ws')
@@ -2537,44 +2641,59 @@
     box.appendChild(actions)
   }
 
-  function doCreate(/** @type {any} */ chosen) {
+  function doCreate(/** @type {any} */ chosen, /** @type {any} */ hooks) {
     var sel = chosen.ws
     if (sel && sel.pendingPath) {
       // 目录是临时选择：确认建会话时才落库；会话建失败则回滚刚建的工作区。
       Rpc.rpc('workspace.create', { path: sel.pendingPath }).then(function (r) {
         var ws = r && r.workspace
-        if (!ws || !ws.workspaceId) { toast(T.wsCreateFail); return }
-        return createSessionIn(ws.workspaceId, chosen, true)
-      }).catch(function (e) { console.error('[ws create]', e); if (!Rpc.isRpcTimeout(e)) toast(T.wsCreateFail) })
+        if (!ws || !ws.workspaceId) { toast(T.wsCreateFail); if (hooks && hooks.onCreateFail) hooks.onCreateFail(); return }
+        // 取消检查（#34 复审-1）：面板已关、会话未建——回滚本次新建的工作区
+        // （onWorkspaceCreated 还没调、标记未置，用局部 id 直接删）。
+        if (hooks.isCancelled()) {
+          Rpc.rpc('workspace.delete', { workspaceId: ws.workspaceId }).catch(function (e2) { console.error('[ws rollback]', e2) })
+          if (hooks && hooks.onCreateFail) hooks.onCreateFail()
+          return
+        }
+        hooks.onWorkspaceCreated(ws.workspaceId)
+        return createSessionIn(ws.workspaceId, chosen, true, hooks)
+      }).catch(function (e) { console.error('[ws create]', e); if (!Rpc.isRpcTimeout(e)) toast(T.wsCreateFail); if (hooks && hooks.onCreateFail) hooks.onCreateFail() })
       return
     }
-    createSessionIn(sel ? sel.workspaceId : undefined, chosen, false)
+    createSessionIn(sel ? sel.workspaceId : undefined, chosen, false, hooks)
   }
 
   // workspaceId 为空时建的是无归属会话（保留旧行为）；rollbackWs 表示工作区是
   // 本次刚建的，会话失败要删掉它，别留下空工作区。
-  function createSessionIn(/** @type {any} */ workspaceId, /** @type {any} */ chosen, /** @type {boolean} */ rollbackWs) {
+  function createSessionIn(/** @type {any} */ workspaceId, /** @type {any} */ chosen, /** @type {boolean} */ rollbackWs, /** @type {any} */ hooks) {
     // Mode is fixed to the standard system preset — never a user choice on
     // the mobile surface (desktop offers four presets; mobile stays standard).
     /** @type {any} */
     var payload = { agentPreset: 'standard' }
     if (workspaceId) payload.workspaceId = workspaceId
     Rpc.rpc('session.create', payload).then(function (v) {
-      if (!v || !v.sessionId) return
-      if (chosen.wsPath) state.cwds[v.sessionId] = chosen.wsPath // server sets cwd = workspace path
-      if (workspaceId) state.memberOf[v.sessionId] = workspaceId
+      if (!v || !v.sessionId) { if (hooks && hooks.onCreateFail) hooks.onCreateFail(); return }
       var sid = v.sessionId
+      // 取消检查（#34 复审-1）：面板已关、会话刚落地——归档它防孤儿；本次
+      // 刚建的工作区一并回滚（标记已在置位时由 cleanup 或这里取走，幂等）。
+      if (hooks.isCancelled()) {
+        archiveSessionNow(sid)
+        hooks.cancelCleanup()
+        if (hooks && hooks.onCreateFail) hooks.onCreateFail()
+        return
+      }
+      if (chosen.wsPath) state.cwds[sid] = chosen.wsPath // server sets cwd = workspace path
+      if (workspaceId) state.memberOf[sid] = workspaceId
+      if (hooks && hooks.onCreated) hooks.onCreated(sid)
       // Land the permission BEFORE opening the chat, so the first message the
-      // user types can never outrun the preset switch.
-      applyPerm(sid, chosen.perm).then(function () {
-        location.hash = '#/s/' + encodeURIComponent(sid)
-      })
+      // user types can never outrun the preset switch. 落定成功才关面板（#34-2）。
+      landPerm(sid, chosen.perm, hooks)
     }).catch(function (e) {
       console.error('[create]', e)
       if (!Rpc.isRpcTimeout(e)) toast(T.createFail)
-      if (rollbackWs && workspaceId) {
-        Rpc.rpc('workspace.delete', { workspaceId: workspaceId }).catch(function (e2) { console.error('[ws rollback]', e2) })
-      }
+      // 会话建失败：回滚本次新建的工作区（#34 二轮-1 收口，幂等）。
+      if (rollbackWs && workspaceId) hooks.cancelCleanup()
+      if (hooks && hooks.onCreateFail) hooks.onCreateFail()
     })
   }
 
@@ -2582,10 +2701,33 @@
   // sent through session.prompt are NOT intercepted and reach the model as
   // plain text (burns tokens, no effect). commands/execute applies the preset
   // cleanly: permission/preset event only, no turn. 0.2.2: attachment field is
-  // `submittedAttachments` (rc.1 called it `images`).
+  // `submittedAttachments` (rc.1 called it `images`). 失败 resolve false，去留
+  // 由调用方决定（#34-2：留在面板重试），这里只 toast 一次。
   function applyPerm(/** @type {any} */ sid, /** @type {any} */ preset) {
-    return Rpc.rpc('commands/execute', { agentId: sid, line: '/permission ' + preset, submittedAttachments: [] })
-      .catch(function (e) { console.error('[permission]', e); if (!Rpc.isRpcTimeout(e)) toast(T.permFail) })
+    return Rpc.rpc('commands/execute', { agentId: sid, line: '/permission ' + preset, submittedAttachments: [] }).then(
+      function () { return true },
+      function (/** @type {any} */ e) {
+        console.error('[permission]', e)
+        if (!Rpc.isRpcTimeout(e)) toast(T.permFail)
+        return false
+      })
+  }
+
+  // 权限落定成功才关面板进会话（#34-2）：第一条消息永远跑在选定权限下。
+  // 失败留在面板给重试（重试复用同一 sessionId，不再新建）；落定前的空会话
+  // 由创建面板登记的 __sheetCancel 在关闭时归档。
+  function landPerm(/** @type {any} */ sid, /** @type {any} */ perm, /** @type {any} */ hooks) {
+    applyPerm(sid, perm).then(function (ok) {
+      // 取消检查（#34 复审-1）：面板已关——归档在关面板时已做过的话这里幂等
+      // 跳过；绝不再导航进已归档会话，本次新建的工作区一并回滚（二轮-1）。
+      if (hooks.isCancelled()) { hooks.cancelCleanup(); return }
+      if (!ok) { if (hooks && hooks.onLandFail) hooks.onLandFail(); return }
+      if (hooks && hooks.onLanded) hooks.onLanded()
+      closeSheet()
+      // replaceState + route：与归档回列表同一体例，不依赖 hashchange 派发。
+      history.replaceState(null, '', '#/s/' + encodeURIComponent(sid))
+      route()
+    })
   }
 
   // ══════════════════ chat view (phase 2) ═════════════════════
@@ -3060,7 +3202,13 @@
     app.appendChild(chat.box)
     chat.stick = true
     chat.ignoreScrollUntil = 0
-    chat.jump = el('button', 'jump-down', '↓')
+    // 回到底部：44×44 命中区由按钮自身承担（fixed 钮的 ::before 外扩在真实
+    // Chromium 的 hit-testing 里右/下方向不生效，实测复现过），视觉 40 圆由
+    // 内部 glyph 承担，视觉尺寸不变（#34 二轮-2）。
+    chat.jump = el('button', 'jump-wrap')
+    var jumpGlyph = el('span', 'jump-glyph', '↓')
+    jumpGlyph.setAttribute('aria-hidden', 'true')
+    chat.jump.appendChild(jumpGlyph)
     chat.jump.setAttribute('aria-label', T.jumpDown)
     chat.jump.addEventListener('click', function () {
       if (!chat) return
@@ -3329,7 +3477,13 @@
   var sheetEl = null
   var sheetOpenedAt = 0
   function closeSheet() {
-    if (sheetEl) { modalClose(sheetEl); sheetEl = null }
+    if (sheetEl) {
+      // 落定中途关面板的清理钩子（创建面板登记：取消时归档空会话）。
+      var cancel = sheetEl.__sheetCancel
+      sheetEl.__sheetCancel = null
+      if (cancel) cancel()
+      modalClose(sheetEl); sheetEl = null
+    }
   }
   function openSheet(/** @type {any} */ build, /** @type {any} */ label) {
     closeSheet()
@@ -3395,7 +3549,9 @@
     var hasText = chat.input && chat.input.value.trim().length > 0
     var hasAttach = !!(chat.id && attachList(chat.id).length)
     if (chat.running) {
-      chat.sendBtn.textContent = '■'
+      // 停止钮由字形 ■ 换成 SVG（#34-6）：textContent 赋值顺带清掉旧节点。
+      chat.sendBtn.textContent = ''
+      chat.sendBtn.appendChild(Icons.stopIcon())
       chat.sendBtn.setAttribute('aria-label', T.stop)
       chat.sendBtn.disabled = false
       chat.sendBtn.classList.add('stopping')

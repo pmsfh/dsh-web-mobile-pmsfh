@@ -124,6 +124,7 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: center;
+  position: relative;
   min-width: 40px;
   height: 40px;
   padding: 0 10px;
@@ -136,6 +137,10 @@ html, body {
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
+/* 44px 触控下限（#34-4）：命中区 44×44，不只 44 高。全仓可点控件一律
+   ≥44×44，小钮视觉尺寸不变用 ::before 四向扩；整行控件用 min-height；
+   后续新增控件按这个口径对照。 */
+.hd button::before { content: ''; position: absolute; inset: -2px; }
 .hd button:active { background: var(--border); }
 .hd .back { font-size: 20px; padding: 0 6px; }
 /* 模型入口住在标题下方：原先在输入区独占一行，320 宽弹出键盘后聊天区只剩三分之一。
@@ -175,7 +180,8 @@ html, body {
 }
 .hd .hd-model:active { background: none; color: var(--accent); }
 /* 待应答计数：有提问/审批没答时出现，点开跳到对应会话。
-   视觉 36px 高，::before 把命中区上下各扩 4px 到 44px（审批入口，误触代价高）。 */
+   视觉 36px 高、宽随数字；::before 上下各扩 4px、左右各扩 7px 凑满 44×44
+   命中区（审批入口，误触代价高），视觉尺寸不变。 */
 .hd .pending {
   position: relative;
   min-width: auto;
@@ -192,8 +198,8 @@ html, body {
   position: absolute;
   top: -4px;
   bottom: -4px;
-  left: 0;
-  right: 0;
+  left: -7px;
+  right: -7px;
 }
 .hd .pending[hidden] { display: none; }
 
@@ -275,6 +281,7 @@ html, body {
   align-items: center;
   gap: 6px;
   width: 100%;
+  min-height: 44px; /* 整行控件直接按 44px 触控下限取行高（#34-4） */
   padding: 7px 6px;
   border: none;
   background: transparent;
@@ -504,11 +511,26 @@ html, body {
 .msg.assistant.bare .md { display: none; }
 /* A step with neither text nor reasoning contributes nothing. */
 .msg.assistant.empty { display: none; }
-/* Jump back to the live tail after the user scrolls up to read. */
-.jump-down {
+/* Jump back to the live tail after the user scrolls up to read. 命中区 44×44
+   是按钮盒自身（#34 二轮-2：fixed 钮的 ::before 外扩在 hit-testing 里右/下
+   不生效，elementFromPoint 实测落 .chat），视觉 40 圆由 glyph 承担。 */
+.jump-wrap {
   position: fixed;
-  right: 14px;
-  bottom: 104px;
+  right: 12px;
+  bottom: 102px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  display: none;
+  z-index: 40;
+  align-items: center;
+  justify-content: center;
+}
+.jump-wrap.on { display: flex; }
+.jump-glyph {
+  display: block;
   width: 40px;
   height: 40px;
   border-radius: 50%;
@@ -516,12 +538,11 @@ html, body {
   background: var(--surface);
   color: var(--text);
   font-size: 18px;
-  line-height: 1;
+  line-height: 38px;
+  text-align: center;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
-  display: none;
-  z-index: 40;
+  pointer-events: none; /* 命中统一走按钮，glyph 不参与 hit-testing */
 }
-.jump-down.on { display: block; }
 .stopped {
   margin-top: 6px;
   font-size: 12px;
@@ -638,7 +659,7 @@ details.reasoning[open] summary::before { content: '▾ '; }
   align-items: center;
   gap: 7px;
   width: 100%;
-  min-height: 38px;
+  min-height: 44px; /* 整行控件按 44px 触控下限取行高（#34-4） */
   padding: 6px 10px;
   border: 0;
   background: transparent;
@@ -684,7 +705,7 @@ details.reasoning[open] summary::before { content: '▾ '; }
 /* load older */
 .older {
   align-self: center;
-  min-height: 36px;
+  min-height: 44px; /* 44px 触控下限（#34-4）：行式控件直接取行高 */
   padding: 6px 16px;
   border: 1px solid var(--border);
   border-radius: 999px;
@@ -772,19 +793,21 @@ details.reasoning[open] summary::before { content: '▾ '; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* 10px 内边距 + 34px 最小宽度把命中区扩到约 34×34，负 margin 抵消、视觉尺寸不变。 */
+/* 44×44 触控下限（#34-4）：上下 15px、左右各扩 12/10px 内边距把命中区撑满
+   44×44，负 margin 抵消、视觉尺寸不变（字形仍是行内小 ✕）。 */
 .c-chip-x {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 34px;
+  min-width: 44px;
+  min-height: 44px;
   border: 0;
   background: transparent;
   color: inherit;
   font-size: 14px;
   line-height: 1;
-  padding: 10px 0;
-  margin: -10px -12px -10px -10px;
+  padding: 0;
+  margin: -15px -12px -15px -10px;
   cursor: pointer;
 }
 .c-row {
@@ -794,6 +817,7 @@ details.reasoning[open] summary::before { content: '▾ '; }
 }
 .c-attach {
   flex: none;
+  position: relative;
   width: 40px;
   height: 40px;
   border: 0;
@@ -807,6 +831,7 @@ details.reasoning[open] summary::before { content: '▾ '; }
   align-items: center;
   justify-content: center;
 }
+.c-attach::before { content: ''; position: absolute; inset: -2px; } /* 44px 触控下限 */
 .c-attach:active { background: var(--accent-weak); }
 .c-input {
   flex: 1;
@@ -827,6 +852,7 @@ details.reasoning[open] summary::before { content: '▾ '; }
 .c-input:focus { border-color: var(--accent); }
 .c-send {
   flex: none;
+  position: relative;
   width: 40px;
   height: 40px;
   border: 0;
@@ -837,6 +863,7 @@ details.reasoning[open] summary::before { content: '▾ '; }
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
+.c-send::before { content: ''; position: absolute; inset: -2px; } /* 44px 触控下限 */
 .c-send:disabled { background: var(--text3); opacity: 0.5; }
 .c-send.stopping { background: var(--danger-fill); }
 /* 模型入口住在页头标题下方（.hd-model），输入区不再为它单开一行。 */
@@ -1186,6 +1213,7 @@ details.reasoning[open] summary::before { content: '▾ '; }
 }
 .fs-reset {
   flex: none;
+  position: relative;
   min-height: 40px;
   padding: 0 10px;
   border: 0;
@@ -1196,6 +1224,7 @@ details.reasoning[open] summary::before { content: '▾ '; }
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
+.fs-reset::before { content: ''; position: absolute; inset: -2px 0; } /* 44px 触控下限 */
 
 /* ── approval sheet ───────────────────────────────────────── */
 .ap-reason {
@@ -1315,7 +1344,8 @@ details.reasoning[open] summary::before { content: '▾ '; }
 .dir-row { min-height: 44px; padding: 8px 14px; }
 .dir-newform { display: flex; gap: 8px; margin-top: 6px; align-items: center; }
 .dir-newform input { flex: 1; min-width: 0; width: auto; }
-.dir-mk { flex: none; width: auto; padding: 0 18px; min-height: 40px; margin: 0; }
+.dir-mk { flex: none; position: relative; width: auto; padding: 0 18px; min-height: 40px; margin: 0; }
+.dir-mk::before { content: ''; position: absolute; inset: -2px 0; } /* 44px 触控下限 */
 /* 「使用此目录」钉在滚动区底部（.sheet-content 内 sticky）：目录多时不用滚完
    就能确认。sticky 对齐的是滚动区的内容盒（不含内边距），bottom 取负值才贴到滚动区
    底边，底下滚过的内容才不会从条下露出一条；负外边距抵消 .sheet-content 的左右与

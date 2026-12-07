@@ -1095,6 +1095,9 @@ test('archiving a pinned session clears its pin (mutual exclusion)', async (t) =
   await waitFor(() => app.document.querySelector('.sheet-title'))
   ;[...app.document.querySelectorAll('.sheet .sheet-item')]
     .find((node) => node.textContent.includes('Archive this session')).click()
+  // 归档先过确认框（#34-1），确认后才发 RPC。
+  await waitFor(() => app.document.querySelector('.cs-confirm'))
+  app.document.querySelector('.cs-confirm .btn-primary').click()
   await waitFor(() => !app.document.querySelector('.sheet'))
 
   // 行随归档消失，置顶偏好不留陈旧项。
@@ -1178,6 +1181,9 @@ test('the session page menu archives the open session and returns to the list', 
   assert.equal(rows[3].querySelector('svg').getAttribute('aria-hidden'), 'true')
 
   rows[3].click()
+  // 归档先过确认框（#34-1）。
+  await waitFor(() => app.document.querySelector('.cs-confirm'))
+  app.document.querySelector('.cs-confirm .btn-primary').click()
   await waitFor(() => !app.document.querySelector('.sheet'))
   // 归档的是当前会话：面板关掉后退回列表，Alpha 消失、Beta 与未分组仍在。
   await waitFor(() => app.document.querySelector('.ws-head'), 3000)
@@ -1211,6 +1217,9 @@ test('archiving a deep-linked session replaces the route back to the list withou
   const rows = [...app.document.querySelectorAll('.sheet .sheet-item')]
   assert.equal(rows.length, 5)
   rows[3].click()
+  // 归档先过确认框（#34-1）。
+  await waitFor(() => app.document.querySelector('.cs-confirm'))
+  app.document.querySelector('.cs-confirm .btn-primary').click()
   await waitFor(() => app.document.querySelector('.ws-head'), 3000)
   assert.equal(backs.length, 0, 'archiving must not call history.back')
   assert.equal(app.window.location.hash, '#/')
@@ -1841,6 +1850,302 @@ test('a failed session removes the workspace it just created', async (t) => {
   assert.equal(deleteCalls(app)[0].body.payload.args.request.workspaceId, 'w9')
 })
 
+test('archiving asks for confirmation and cancelling sends nothing', async (t) => {
+  const app = createApp({ rpc: { '/api/workspace/archiveSession': () => ({ archivedSessionIds: ['s2'] }) } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  const pickArchive = () => {
+    ;[...app.document.querySelectorAll('.srow')]
+      .find((node) => node.querySelector('.t').textContent === 'Beta').querySelector('.go').click()
+    return waitFor(() => app.document.querySelector('.sheet-title')).then(() =>
+      [...app.document.querySelectorAll('.sheet .sheet-item')]
+        .find((node) => node.textContent.includes('Archive this session')).click())
+  }
+
+  await pickArchive()
+  await waitFor(() => app.document.querySelector('.cs-confirm'))
+  assert.match(app.document.querySelector('.cs-confirm-title').textContent, /Archive session\?/)
+  // 取消：面板已关、确认框收起，RPC 不发。
+  app.document.querySelector('.cs-confirm .btn-ghost').click()
+  await waitFor(() => !app.document.querySelector('.cs-confirm'))
+  await sleep(40)
+  assert.equal(app.calls.some((c) => c.path.endsWith('/api/workspace/archiveSession')), false, 'cancel sends nothing')
+
+  await pickArchive()
+  await waitFor(() => app.document.querySelector('.cs-confirm'))
+  app.document.querySelector('.cs-confirm .btn-primary').click()
+  await waitFor(() => app.calls.some((c) => c.path.endsWith('/api/workspace/archiveSession')))
+  assert.deepEqual(app.errors, [])
+})
+
+test('a failed permission landing keeps the sheet open and retries the same session', async (t) => {
+  let permOk = false
+  const app = createApp({ rpc: {
+    '/api/session/create': () => ({ sessionId: 's9' }),
+    '/api/commands/execute': () => (permOk ? {} : { __error: 'perm boom' }),
+  } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelector('.srow'))
+  app.document.querySelector('.hd button[aria-label="New session"]').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('New session')).click()
+  await waitFor(() => app.document.querySelector('.sheet .cs-create'))
+  app.document.querySelectorAll('.sheet .cs-ws')[0].click()
+  await waitFor(() => !app.document.querySelector('.cs-create').disabled)
+  app.document.querySelector('.cs-create').click()
+  await waitFor(() => app.document.querySelector('.cs-create').textContent === 'Retry creation', 3000)
+
+  // 落定失败：面板还开着、没有跳转、按钮变重试，会话只建过一次。
+  assert.ok(app.document.querySelector('.sheet .cs-create'), 'the sheet stays open on failure')
+  assert.equal(app.document.location.hash, '', 'no navigation before the permission lands')
+  assert.equal(app.document.querySelector('.cs-create').textContent, 'Retry creation')
+  assert.equal(app.calls.filter((c) => c.path.endsWith('/api/session/create')).length, 1, 'the session is created once')
+
+  // 重试成功：复用同一 sessionId 只重落权限，不再新建；导航进会话等 follow 首帧。
+  permOk = true
+  app.document.querySelector('.cs-create').click()
+  await waitFor(() => app.document.location.hash === '#/s/s9', 3000)
+  await waitFor(() => app.ws.sent.some((f) => f.streamId === 'sf-s9'))
+  app.ws.emit('sf-s9', { type: 'snapshot', header: { running: false }, cursor: 10, hasMore: false, projections: { values: {} }, records: [] })
+  await waitFor(() => app.document.querySelector('.c-input'), 3000)
+  assert.equal(app.document.location.hash, '#/s/s9', 'navigation happens after the permission lands')
+  assert.equal(app.calls.filter((c) => c.path.endsWith('/api/session/create')).length, 1, 'the retry reuses the same session')
+  assert.deepEqual(app.errors.filter((e) => !String(e).includes('[permission]')), [])
+})
+
+test('closing the sheet during permission landing archives the orphan session', async (t) => {
+  const app = createApp({ rpc: {
+    '/api/session/create': () => ({ sessionId: 's9' }),
+    '/api/commands/execute': () => ({ __error: 'perm boom' }),
+    '/api/workspace/archiveSession': () => ({ archivedSessionIds: ['s9'] }),
+  } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelector('.srow'))
+  app.document.querySelector('.hd button[aria-label="New session"]').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('New session')).click()
+  await waitFor(() => app.document.querySelector('.sheet .cs-create'))
+  app.document.querySelectorAll('.sheet .cs-ws')[0].click()
+  await waitFor(() => !app.document.querySelector('.cs-create').disabled)
+  app.document.querySelector('.cs-create').click()
+  await waitFor(() => app.document.querySelector('.cs-create').textContent === 'Retry creation', 3000)
+  assert.ok(app.document.querySelector('.sheet'), 'precondition: the sheet is open on failure')
+
+  // 中途关面板视为取消：刚建的空会话被归档，不留在服务端；重试入口随面板关掉。
+  app.document.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await waitFor(() => app.calls.some((c) => c.path.endsWith('/api/workspace/archiveSession')))
+  const archive = app.calls.find((c) => c.path.endsWith('/api/workspace/archiveSession'))
+  assert.equal(archive.body.payload.args.request.sessionId, 's9', 'the orphan session is archived')
+  assert.equal(app.calls.filter((c) => c.path.endsWith('/api/session/create')).length, 1)
+  assert.deepEqual(app.errors.filter((e) => !String(e).includes('[permission]')), [])
+})
+
+// ── 取消窗口收口（#34 复审-1）：在途请求回来后按取消清理，绝不再导航 ──
+
+test('closing the sheet while the permission is landing archives instead of navigating', async (t) => {
+  const app = createApp({ rpc: {
+    '/api/session/create': () => ({ sessionId: 's9' }),
+    '/api/commands/execute': () => ({}),
+    '/api/workspace/archiveSession': () => ({ archivedSessionIds: ['s9'] }),
+  } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelector('.srow'))
+  // 延迟桩：commands/execute 挂起，落定中途关面板。
+  const real = app.window.fetch.bind(app.window)
+  let release
+  const gate = new Promise((r) => { release = r })
+  app.window.fetch = async (url, init) => {
+    if (String(url).endsWith('/api/commands/execute')) await gate
+    return real(url, init)
+  }
+  app.document.querySelector('.hd button[aria-label="New session"]').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('New session')).click()
+  await waitFor(() => app.document.querySelector('.sheet .cs-create'))
+  app.document.querySelectorAll('.sheet .cs-ws')[0].click()
+  await waitFor(() => !app.document.querySelector('.cs-create').disabled)
+  app.document.querySelector('.cs-create').click()
+  // gate 在 harness 的 calls.push 之前，等待信号用「创建钮已禁用」+ 短暂
+  // 让路（session.create 无延迟，onCreated 的微任务此时已落地）。
+  await waitFor(() => app.document.querySelector('.cs-create').disabled)
+  await sleep(50)
+
+  app.document.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await waitFor(() => app.calls.some((c) => c.path.endsWith('/api/workspace/archiveSession')))
+  release()
+  await sleep(80)
+  assert.equal(app.document.location.hash, '', 'no navigation into the archived session')
+  assert.equal(app.document.querySelector('.c-input'), null, 'the archived session never opens')
+  const archives = app.calls.filter((c) => c.path.endsWith('/api/workspace/archiveSession'))
+  assert.equal(archives.length, 1, 'the orphan is archived exactly once')
+  assert.deepEqual(app.errors, [])
+})
+
+test('closing the sheet while the session is being created archives it on return', async (t) => {
+  const app = createApp({ rpc: {
+    '/api/session/create': () => ({ sessionId: 's9' }),
+    '/api/commands/execute': () => ({}),
+    '/api/workspace/archiveSession': () => ({ archivedSessionIds: ['s9'] }),
+  } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelector('.srow'))
+  // 延迟桩：session.create 挂起，会话未落地时关面板。
+  const real = app.window.fetch.bind(app.window)
+  let release
+  const gate = new Promise((r) => { release = r })
+  app.window.fetch = async (url, init) => {
+    if (String(url).endsWith('/api/session/create')) await gate
+    return real(url, init)
+  }
+  app.document.querySelector('.hd button[aria-label="New session"]').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('New session')).click()
+  await waitFor(() => app.document.querySelector('.sheet .cs-create'))
+  app.document.querySelectorAll('.sheet .cs-ws')[0].click()
+  await waitFor(() => !app.document.querySelector('.cs-create').disabled)
+  app.document.querySelector('.cs-create').click()
+  // gate 在 harness 的 calls.push 之前，等待信号用「创建钮已禁用」。
+  await waitFor(() => app.document.querySelector('.cs-create').disabled)
+  // 让 session.create 的挂起与 Esc 的同步链彻底分层（DBG 实证的时序）。
+  await sleep(50)
+
+  // 此刻 createdSid 还没值，关面板无从归档——会话回来后在取消检查里归档。
+  app.document.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await sleep(50)
+  release()
+  await waitFor(() => app.calls.some((c) => c.path.endsWith('/api/workspace/archiveSession')), 3000)
+  await sleep(60)
+  assert.equal(app.document.location.hash, '', 'no navigation after a cancelled create')
+  const archives = app.calls.filter((c) => c.path.endsWith('/api/workspace/archiveSession'))
+  assert.equal(archives.length, 1, 'the just-created session is archived exactly once')
+  assert.deepEqual(app.errors, [])
+})
+
+test('closing the sheet while the workspace is being created rolls the workspace back', async (t) => {
+  const app = createApp({ rpc: {
+    '/api/directoryPicker/list': () => DIR_LIST,
+    '/api/workspace/create': () => ({ workspace: { workspaceId: 'w9', path: '/home/ubuntu' } }),
+  } })
+  t.after(() => app.dom.window.close())
+  // 延迟桩：workspace.create 挂起，工作区未落地时关面板。
+  const real = app.window.fetch.bind(app.window)
+  let release
+  const gate = new Promise((r) => { release = r })
+  app.window.fetch = async (url, init) => {
+    if (String(url).endsWith('/api/workspace/create')) await gate
+    return real(url, init)
+  }
+  await openFolderPicker(app)
+  ;[...app.document.querySelectorAll('.sheet .cs-create')].find((b) => b.textContent.includes('Create workspace and session')).click()
+  // gate 在 harness 的 calls.push 之前，等待信号用「创建钮已禁用」。
+  await waitFor(() => app.document.querySelector('.cs-create').disabled)
+
+  app.document.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  release()
+  await waitFor(() => app.calls.some((c) => c.path.endsWith('/api/workspace/delete')))
+  await sleep(60)
+  assert.equal(app.calls.some((c) => c.path.endsWith('/api/session/create')), false, 'no session is created after cancel')
+  assert.equal(app.document.location.hash, '', 'no navigation after a cancelled create')
+  assert.deepEqual(app.errors, [])
+})
+
+test('cancelling a pending-path create rolls the workspace back with the session', async (t) => {
+  // 工作区已落地、会话已建、权限落定挂起时关面板（#34 二轮-1）：会话归档
+  // 与工作区回滚各恰好一次，不再导航。
+  const app = createApp({ rpc: {
+    '/api/directoryPicker/list': () => DIR_LIST,
+    '/api/workspace/create': () => ({ workspace: { workspaceId: 'w9', path: '/home/ubuntu' } }),
+    '/api/session/create': () => ({ sessionId: 's9' }),
+    '/api/workspace/archiveSession': () => ({ archivedSessionIds: ['s9'] }),
+  } })
+  t.after(() => app.dom.window.close())
+  const real = app.window.fetch.bind(app.window)
+  let release
+  const gate = new Promise((r) => { release = r })
+  app.window.fetch = async (url, init) => {
+    if (String(url).endsWith('/api/commands/execute')) await gate
+    return real(url, init)
+  }
+  await openFolderPicker(app)
+  ;[...app.document.querySelectorAll('.sheet .cs-create')].find((b) => b.textContent.includes('Create workspace and session')).click()
+  await waitFor(() => app.document.querySelector('.cs-create').disabled)
+  await sleep(60) // workspace.create 与 session.create 均为即时桩，此刻都已落地
+
+  app.document.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await waitFor(() => app.calls.some((c) => c.path.endsWith('/api/workspace/archiveSession')))
+  await waitFor(() => app.calls.some((c) => c.path.endsWith('/api/workspace/delete')))
+  release()
+  await sleep(80)
+  assert.equal(app.document.location.hash, '', 'no navigation into the cancelled create')
+  assert.equal(app.document.querySelector('.c-input'), null, 'the archived session never opens')
+  assert.equal(app.calls.filter((c) => c.path.endsWith('/api/workspace/archiveSession')).length, 1, 'the session is archived exactly once')
+  assert.equal(app.calls.filter((c) => c.path.endsWith('/api/workspace/delete')).length, 1, 'the workspace is rolled back exactly once')
+  assert.deepEqual(app.errors, [])
+})
+
+test('double-clicking create sends the session RPC once', async (t) => {
+  const app = createApp({ rpc: {
+    '/api/session/create': () => ({ sessionId: 's9' }),
+    '/api/commands/execute': () => ({}),
+  } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelector('.srow'))
+  app.document.querySelector('.hd button[aria-label="New session"]').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('New session')).click()
+  await waitFor(() => app.document.querySelector('.sheet .cs-create'))
+  app.document.querySelectorAll('.sheet .cs-ws')[0].click()
+  await waitFor(() => !app.document.querySelector('.cs-create').disabled)
+  // 同 tick 连点两次：在途守卫 + disabled 挡住第二次（#34 复审-2）。
+  app.document.querySelector('.cs-create').click()
+  app.document.querySelector('.cs-create').click()
+  await sleep(80)
+  assert.equal(app.calls.filter((c) => c.path.endsWith('/api/session/create')).length, 1, 'the second click is swallowed')
+  assert.deepEqual(app.errors, [])
+})
+
+// 触控 44×44 的 CSS 静态钉（#34 复审-3）：browser-smoke 只能量到可达场景
+// （返回/菜单/附件/发送/组头），pending、工具卡头、加载更早、附件删除这类
+// 要特定内容才出现的控件，用规则文本钉住手法与数值。
+test('the touch-target floor pins every control touched this round', async (t) => {
+  const css = fs.readFileSync(new URL('../mobile/app.css', import.meta.url), 'utf8')
+  const pin = (re, name) => assert.match(css, re, `${name} 的 44×44 手法被改动`)
+  pin(/\.hd button::before \{ content: ''; position: absolute; inset: -2px; \}/, '页头按钮')
+  pin(/\.hd \.pending::before \{[\s\S]*?top: -4px;[\s\S]*?left: -7px;[\s\S]*?right: -7px;/, '待应答计数')
+  pin(/\.jump-wrap \{[\s\S]*?width: 44px;[\s\S]*?height: 44px;/, '回到底部钮')
+  pin(/\.c-attach::before \{ content: ''; position: absolute; inset: -2px; \}/, '附件钮')
+  pin(/\.c-send::before \{ content: ''; position: absolute; inset: -2px; \}/, '发送钮')
+  pin(/\.dir-mk::before \{ content: ''; position: absolute; inset: -2px 0; \}/, '新建目录钮')
+  pin(/\.fs-reset::before \{ content: ''; position: absolute; inset: -2px 0; \}/, '字体重置钮')
+  pin(/\.c-chip-x \{[\s\S]*?min-width: 44px;[\s\S]*?min-height: 44px;/, '附件删除钮')
+  pin(/\.ws-head \{[\s\S]*?min-height: 44px;/, '工作区组头')
+  pin(/\.tc-head \{[\s\S]*?min-height: 44px;/, '工具卡头')
+  pin(/\.older \{[\s\S]*?min-height: 44px;/, '加载更早')
+})
+
+test('external links open in a new tab with rel guards, mailto stays inline', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await openChat(app)
+  emitSnapshot(app, [
+    { event: { seq: 3, type: 'assistant/message', time: Date.now(), data: { turn: 1, step: 1, message: { content: [
+      { type: 'text', text: 'see [docs](https://e.com/a) and ![pic](https://e.com/p.png) and [mail](mailto:a@b.c)' },
+    ] } } } },
+  ])
+  await waitFor(() => app.document.querySelector('.msg.assistant .md a[target="_blank"]'))
+  const links = [...app.document.querySelectorAll('.msg.assistant .md a')]
+  const docs = links.find((a) => a.getAttribute('href') === 'https://e.com/a')
+  const pic = links.find((a) => a.getAttribute('href') === 'https://e.com/p.png')
+  const mail = links.find((a) => a.getAttribute('href') === 'mailto:a@b.c')
+  assert.ok(docs && pic && mail, 'all three render as anchors')
+  for (const a of [docs, pic]) {
+    assert.equal(a.getAttribute('target'), '_blank', `${a.getAttribute('href')} opens a new tab`)
+    assert.equal(a.getAttribute('rel'), 'noopener noreferrer', `${a.getAttribute('href')} carries rel guards`)
+  }
+  assert.equal(mail.getAttribute('target'), null, 'mailto stays in-page')
+  assert.deepEqual(app.errors, [])
+})
+
 test('a new workspace always comes with a session', async (t) => {
   const app = createApp({ rpc: {
     '/api/directoryPicker/list': () => DIR_LIST,
@@ -2272,7 +2577,7 @@ test('the danger confirm button and the stop button resolve to --danger-fill thr
   // 级联里没有源序可输：contrast.test 只读声明，这里读真实计算值。
   assert.equal(app.window.getComputedStyle(app.document.querySelector('.cs-confirm .btn-danger')).backgroundColor, 'rgb(220, 38, 38)')
 
-  // 停止钮同一令牌：回合进行中发送钮变为 ■。
+  // 停止钮同一令牌：回合进行中发送钮变为停止图形（SVG）。
   await openChat(app)
   app.ws.emit('sf-s1', { type: 'snapshot', header: { running: true }, cursor: 10, hasMore: false, projections: { values: {} }, records: [] })
   await waitFor(() => app.document.querySelector('.c-send.stopping'))
@@ -2374,7 +2679,17 @@ test('a failed stop toasts instead of staying silent', async (t) => {
   t.after(() => app.dom.window.close())
   await openChat(app, 's1')
   app.ws.emit('sf-s1', { type: 'snapshot', header: { running: true }, cursor: 10, hasMore: false, projections: { values: {} }, records: [] })
-  await waitFor(() => app.document.querySelector('.c-send') && app.document.querySelector('.c-send').textContent === '■')
+  await waitFor(() => app.document.querySelector('.c-send.stopping svg'))
+  const stopBtn = app.document.querySelector('.c-send.stopping')
+  const rect = stopBtn.querySelector('rect')
+  assert.ok(rect, 'the stop button draws a filled square, not a text glyph')
+  assert.ok(!stopBtn.textContent.includes('■'), 'no raw glyph fallback remains')
+  // 几何钉死（#34 复审-7）：坐标改错不再放行。
+  assert.equal(rect.getAttribute('x'), '7')
+  assert.equal(rect.getAttribute('y'), '7')
+  assert.equal(rect.getAttribute('width'), '10')
+  assert.equal(rect.getAttribute('height'), '10')
+  assert.equal(rect.getAttribute('rx'), '1.5')
   const toasts = watchToasts(app)
 
   app.document.querySelector('.c-send').click()
@@ -2398,14 +2713,14 @@ test('scroll-to-bottom jumps instantly under prefers-reduced-motion', async (t) 
   let reduce = true
   app.window.matchMedia = (q) => ({ matches: reduce && q.includes('reduce'), media: q, addEventListener() {}, removeEventListener() {} })
 
-  app.document.querySelector('.jump-down').click()
+  app.document.querySelector('.jump-wrap').click()
   await sleep(20)
   assert.deepEqual(scrolls, [], 'no smooth scroll is requested under reduced motion')
   assert.equal(box.scrollTop, box.scrollHeight, 'the box lands at the bottom right away')
 
   // 恢复动态效果：回底回到 smooth 滚动（top 指向滚动高度，jsdom 无布局恒 0）。
   reduce = false
-  app.document.querySelector('.jump-down').click()
+  app.document.querySelector('.jump-wrap').click()
   assert.equal(scrolls.length, 1, 'smooth scrolling is back when motion is allowed')
   assert.equal(scrolls[0].behavior, 'smooth')
   assert.equal(scrolls[0].top, box.scrollHeight)
@@ -2652,6 +2967,9 @@ test('a timed-out archive is announced once, like the upload', async (t) => {
   row.querySelector('.go').click()
   await waitFor(() => app.document.querySelector('.sheet-title'))
   ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((node) => node.textContent.includes('Archive')).click()
+  // 归档先过确认框（#34-1）。
+  await waitFor(() => app.document.querySelector('.cs-confirm'))
+  app.document.querySelector('.cs-confirm .btn-primary').click()
   const archiveCall = () => app.calls.find((c) => c.path.endsWith('/api/workspace/archiveSession'))
   await waitFor(() => archiveCall() && archiveCall().signal.aborted)
   await sleep(60)
@@ -2774,3 +3092,5 @@ test('timestamps, the session count and every remaining label read at 12px, not 
     'no 11px text remains anywhere in the stylesheet')
   assert.deepEqual(app.errors, [])
 })
+
+

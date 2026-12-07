@@ -347,10 +347,17 @@ try {
   page.setDefaultTimeout(15000)
   const errors = []
   const badResponses = []
-  page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()) })
+  page.on('console', (message) => {
+    if (message.type() !== 'error') return
+    // 0.2.2 宿主没有 models/catalog，客户端会先探测新端点拿到 404 再回退；
+    // 这条资源 404 由 responses clean 单独核对，不当作 JS 错误。
+    if (/Failed to load resource: the server responded with a status of 404/.test(message.text())) return
+    errors.push(message.text())
+  })
   page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`))
   page.on('response', (response) => {
-    if (response.status() >= 400 && !/\/favicon\.ico$/.test(response.url())) {
+    const expectedProbe = response.status() === 404 && response.url().includes('/api/models/catalog')
+    if (response.status() >= 400 && !/\/favicon\.ico$/.test(response.url()) && !expectedProbe) {
       badResponses.push(`${response.status()} ${response.url()}`)
     }
   })

@@ -464,7 +464,6 @@
       'session.prompt': ['session/prompt', wrapReq],
       'session.cancel': ['session/cancel', wrapReq],
       'session.selectModel': ['session/selectModel', wrapReq],
-      'session.models': ['session/modelCatalog', function () { return {} }],
       'session.page': ['session/page', wrapReq],
       'workspace.create': ['workspace/create', wrapReq],
       'workspace.rename': ['workspace/rename', wrapReq],
@@ -1871,7 +1870,7 @@
     // sidebar semantics: subagent runs belong to their parent conversation and
     // never get a top-level row; archived stay in workspace accounting only).
     var rows = state.sessions.filter(function (s) {
-      return !s.blank && !state.archived[s.sessionId] && s.origin !== 'subagent' && !s.parentSessionId
+      return !s.blank && !state.archived[s.sessionId] && !s.origin && !s.parentSessionId
     })
     // 置顶档位：组内 pinned 浮在前，两档各自按最近更新排序。服务端没有
     // 置顶位，档位只由本机偏好决定；搜索不改变这条规则（两者可叠加）。
@@ -3538,7 +3537,7 @@
     // 模型（follow 快照 projections.modelSelection）分家，两者凑齐再落字。
     // 席位本身（chat.modelBtn）由页头 renderHead 建，这里只取目录。
     state.modelCatalog = null
-    Rpc.rpc('session.models', {}).then(function (v) {
+    loadModelCatalog().then(function (v) {
       state.modelCatalog = v
       paintModelSeat()
     }).catch(function (e) { console.error('[models]', e) }) // 席位失败不打扰用户，但 then 里的异常要可见
@@ -3550,6 +3549,33 @@
     var sel = ms && (ms.next || ms.lastUsed)
     return sel && sel.model ? sel : null
   }
+
+  // 0.2.3-alpha.4 起模型目录从 session/modelCatalog 迁到 models/catalog；旧宿主
+  // 仍只有旧端点。首次探测成功后记住可用端点，后续只打这一条。未命中只认
+  // 404 / not-found，鉴权失败与超时不回退，避免把真故障打成两倍请求。
+  /** @type {string | null} */
+  var modelCatalogEndpoint = null
+  /** @param {any} e @returns {boolean} */
+  function isMissingEndpoint(e) {
+    var msg = e && e.message ? String(e.message) : ''
+    return !!e && (e.code === 'gateway/not-found' || e.code === 'gateway/unknown-endpoint' || /^HTTP 404$/.test(msg) || /not found|unknown endpoint/i.test(msg))
+  }
+  /** @returns {Promise<any>} */
+  function loadModelCatalog() {
+    var endpoints = modelCatalogEndpoint ? [modelCatalogEndpoint] : ['models/catalog', 'session/modelCatalog']
+    /** @param {number} i @returns {Promise<any>} */
+    function attempt(i) {
+      return Rpc.rpc(endpoints[i], {}).then(function (v) {
+        modelCatalogEndpoint = endpoints[i]
+        return v
+      }, function (e) {
+        if (i + 1 < endpoints.length && isMissingEndpoint(e)) return attempt(i + 1)
+        throw e
+      })
+    }
+    return attempt(0)
+  }
+
   function paintModelSeat() {
     if (!chat || !chat.modelBtn) return
     var cur = currentModelSel()
@@ -3860,7 +3886,7 @@
     var keepTop = sheet.scrollTop
     sheet.textContent = ''
     sheet.appendChild(el('div', 'sheet-empty', T.modelLoading))
-    Rpc.rpc('session.models', {}).then(function (v) {
+    loadModelCatalog().then(function (v) {
         if (!sheet.isConnected) return // sheet closed or replaced meanwhile
         state.modelCatalog = v || state.modelCatalog
         sheet.textContent = ''

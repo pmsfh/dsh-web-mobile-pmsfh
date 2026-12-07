@@ -73,7 +73,7 @@ function installStubHost(config) {
     const u = String(url)
     let value = {}
     if (u.endsWith('/api/session/list')) value = { items: config.sessions }
-    else if (u.endsWith('/api/session/models')) value = { groups: [] }
+    else if (u.endsWith('/api/models/catalog')) value = { groups: [] }
     return new Response(JSON.stringify({ result: { ok: true, value } }), {
       status: 200,
       headers: { 'content-type': 'application/json' },

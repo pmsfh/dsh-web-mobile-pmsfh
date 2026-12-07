@@ -111,6 +111,14 @@ function createApp(opts = {}) {
     const custom = Object.keys(RPC).find((suffix) => path.endsWith(suffix))
     if (custom) {
       const out = RPC[custom](body)
+      if (out && out.__status) {
+        return {
+          ok: false,
+          status: out.__status,
+          headers: { get: () => null },
+          json: async () => ({}),
+        }
+      }
       if (out && out.__error) {
         return {
           ok: true,
@@ -120,6 +128,16 @@ function createApp(opts = {}) {
         }
       }
       value = out
+    }
+    // 新版端点默认 404，让存量用例继续走 session/modelCatalog 回退；新用例
+    // 显式桩 /api/models/catalog 才走主路径。
+    if (!custom && path.endsWith('/api/models/catalog')) {
+      return {
+        ok: false,
+        status: 404,
+        headers: { get: () => null },
+        json: async () => ({}),
+      }
     }
     return {
       ok: true,
@@ -243,6 +261,19 @@ test('an empty workspace path falls back to the localized default name', async (
   assert.equal(zh.document.querySelector('.ws-name').textContent, '默认工作区')
   assert.deepEqual(en.errors, [])
   assert.deepEqual(zh.errors, [])
+})
+
+test('side-origin sessions stay out of the list', async (t) => {
+  const side = { sessionId: 's-side', updatedAt: 40, blank: false, origin: 'side', parentSessionId: 's1', projections: { values: { title: 'Side fork' } } }
+  // 没有 parentSessionId 的 side 是防御面：旧过滤只看 origin !== 'subagent'，
+  // 会把它当成顶层会话放出来；新规则按「有任何 origin 就不进列表」收口。
+  const orphan = { sessionId: 's-side-orphan', updatedAt: 39, blank: false, origin: 'side', projections: { values: { title: 'Side orphan' } } }
+  const app = createApp({ sessions: [...SESSIONS, side, orphan] })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  assert.ok(!app.document.body.textContent.includes('Side fork'))
+  assert.ok(!app.document.body.textContent.includes('Side orphan'))
+  assert.deepEqual(app.errors, [])
 })
 
 test('chat snapshot folds messages, markdown and tool cards', async (t) => {
@@ -2247,6 +2278,49 @@ test('the danger confirm button and the stop button resolve to --danger-fill thr
   await waitFor(() => app.document.querySelector('.c-send.stopping'))
   assert.equal(app.window.getComputedStyle(app.document.querySelector('.c-send.stopping')).backgroundColor, 'rgb(220, 38, 38)')
   assert.deepEqual(app.errors, [])
+})
+
+test('the model catalog reads models/catalog first on 0.2.3-alpha.4', async (t) => {
+  const app = createApp({ rpc: {
+    '/api/models/catalog': () => ({ groups: [{ id: 'prov1', models: [{ id: 'm1', name: 'Model One', model: 'm1' }] }] }),
+  } })
+  t.after(() => app.dom.window.close())
+  await openChat(app)
+  app.document.querySelector('.hd .hd-model').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  assert.match(app.document.querySelector('.sheet .sheet-item').textContent, /Model One/)
+  assert.equal(app.calls.filter((c) => c.path.endsWith('/api/models/catalog')).length, 1)
+  assert.ok(!app.calls.some((c) => c.path.endsWith('/api/session/modelCatalog')), 'the new endpoint hit means no legacy probe')
+  assert.deepEqual(app.errors, [])
+})
+
+test('the model catalog falls back to session/modelCatalog when the new endpoint is missing', async (t) => {
+  const app = createApp({ rpc: {
+    '/api/models/catalog': () => ({ __status: 404 }),
+    '/api/session/modelCatalog': () => ({ groups: [{ id: 'prov1', models: [{ id: 'm1', name: 'Model One', model: 'm1' }] }] }),
+  } })
+  t.after(() => app.dom.window.close())
+  await openChat(app)
+  app.document.querySelector('.hd .hd-model').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  assert.match(app.document.querySelector('.sheet .sheet-item').textContent, /Model One/)
+  assert.ok(app.calls.some((c) => c.path.endsWith('/api/models/catalog')))
+  assert.ok(app.calls.some((c) => c.path.endsWith('/api/session/modelCatalog')))
+  assert.deepEqual(app.errors, [])
+})
+
+test('a missing model catalog shows the retry state instead of a dead loading row', async (t) => {
+  const app = createApp({ rpc: {
+    '/api/models/catalog': () => ({ __status: 404 }),
+    '/api/session/modelCatalog': () => ({ __status: 404 }),
+  } })
+  t.after(() => app.dom.window.close())
+  await openChat(app)
+  app.document.querySelector('.hd .hd-model').click()
+  await waitFor(() => app.document.querySelector('.model-err-text'))
+  assert.equal(app.document.querySelector('.model-err-text').textContent, 'Model list unavailable')
+  assert.ok(app.document.querySelector('.model-err-retry'))
+  assert.deepEqual(app.errors.filter((e) => !String(e).includes('[models]')), [])
 })
 
 test('a failed model switch toasts and keeps the model sheet open', async (t) => {

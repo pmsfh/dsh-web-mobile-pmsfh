@@ -1,8 +1,8 @@
 // RPC 层防线：Rpc 命名空间的导出面与端点表是宿主协议的地基。导出面收窄后
 // （ENDPOINTS / wrapReq / wrapSelf / RPC_TIMEOUT_MS 保持私有）需要一条断言钉住
 // 边界——哪天有人把私有符号挪进导出表，或把外部真用到的四个摘掉，这里挂红。
-// 端点表的 wire 名同样钉死：rpc('session.models') 实际打的是 session/modelCatalog，
-// 改错名字不会挂任何单测，只会在真机上 404。
+// 端点表的 wire 名同样钉死：模型目录由 loadModelCatalog 先打 models/catalog，
+// 未命中再回退 session/modelCatalog；改错名字不会挂任何单测，只会在真机上 404。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -83,7 +83,6 @@ test('the endpoint table keeps its wire names', () => {
     'session.prompt': 'session/prompt',
     'session.cancel': 'session/cancel',
     'session.selectModel': 'session/selectModel',
-    'session.models': 'session/modelCatalog',
     'session.page': 'session/page',
     'workspace.create': 'workspace/create',
     'workspace.rename': 'workspace/rename',

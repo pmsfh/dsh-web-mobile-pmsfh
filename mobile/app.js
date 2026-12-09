@@ -1823,6 +1823,9 @@
       fired = false
       clearTimeout(lpT)
       lpT = setTimeout(function () {
+        // 长按计时中列表可能被重渲染（搜索、activity 刷新），节点已从文档摘除
+        // 就不再弹面板（#39-5）——旧节点的坐标对新列表是错位的。
+        if (!node.isConnected) return
         fired = true
         if (navigator.vibrate) navigator.vibrate(10)
         onFire()
@@ -2258,9 +2261,12 @@
       var title = inp.value.trim()
       if (!title) return
       save.disabled = true
+      // 回包可能迟到：期间用户可能已关掉面板或打开了另一个面板（#39-1）。
+      // 记下发起时的面板，回包只在还是它的时候收尾。
+      var thenSheet = sheetEl
       Rpc.rpc('workspace.rename', { workspaceId: ws.workspaceId, title: title }).then(function () {
         toast(T.wsRenamed)
-        closeSheet()
+        if (sheetEl === thenSheet) closeSheet()
         if (state.view === 'list') loadList()
       }).catch(function (e) {
         console.error('[ws rename]', e)
@@ -3699,7 +3705,9 @@
         console.error('[prompt]', e)
         // 中止只取消客户端等待，不撤销服务端入队：服务端若已收下这条消息，重发会重复入队；
         // 60 秒对入队回执很宽裕，这里不做 requestId 去重。
-        // 超时提示 rpc() 已弹过，只对其它失败弹「发送失败」。
+        // 超时提示 rpc() 已弹过，只对其它失败弹「发送失败」。toast 全局单例（#39-6
+        // 维持）：失败可能来自后台仍在跑的上一条消息（草稿已按 sessionId 回填），
+        // 不带会话上下文的提示可接受，逐会话排队的复杂度不值。
         if (!Rpc.isRpcTimeout(e)) toast(T.sendFail)
         // 没发出去的文字放回输入框；用户若已开始打新的，不覆盖。
         if (!input.value) {
@@ -3713,6 +3721,9 @@
     }
     sendBtn.addEventListener('click', function () {
       if (chat && chat.running) {
+        // 停迟了不会失败（#39-3 维持，已核 0.2.2 宿主）：session.cancel 对已结束的
+        // 回合不报错——agent.cancel 在 idle 时是空操作、controller 仍返回 accepted；
+        // 只有会话未挂载（session/not-found）或子代理归属才报错。正常竞态无需静默。
         Rpc.rpc('session.cancel', { sessionId: sessionId }).catch(function (e) {
           console.error('[cancel]', e)
           // 停止失败必须可见：用户以为停了，实际还在跑。超时已有统一提示。
@@ -3931,6 +3942,9 @@
   function openDownloadSheet(/** @type {any} */ sessionId) {
     Rpc.rpc('workspaceFiles/list', { workspaceFileScopeId: sessionId, path: '.' })
       .then(function (/** @type {WorkspaceFilesListResult} */ v) {
+        // 回包期间用户可能已经离开会话（#39-2）：文件面板只属于这次会话的上下文，
+        // 不在列表页凭空弹出。
+        if (state.view !== 'chat' || !chat || chat.id !== sessionId) return
         var entries = (v && v.entries) || []
         var files = entries.filter(function (/** @type {any} */ e) { return e && e.type === 'file' })
         openSheet(function (/** @type {any} */ sheet) {
@@ -3999,6 +4013,8 @@
         })
       })
       .then(function (bytes) {
+        // 下载落盘与视图无关：用户回列表后回包到达，文件照常保存（浏览器级动作，
+        // 不弹任何面板——面板守卫在 openDownloadSheet）。
         var blob = new Blob([bytes], { type: 'application/octet-stream' })
         var u = URL.createObjectURL(blob)
         var a = document.createElement('a')
@@ -4137,6 +4153,8 @@
                   provider: g.id,
                   model: m.model || m.id,
                 }).then(function (r) {
+                  // 宿主契约（0.2.2，已核源码）：成功必返回 selected，失败走异常，
+                  // 不存在 selected 为假的成功路径（#39-4 维持）。
                   if (r && r.selected && chat && chat.id === sessionId) {
                     chat.projections = chat.projections || {}
                     chat.projections.modelSelection = { next: r.selected, lastUsed: (chat.projections.modelSelection || {}).lastUsed || null }
@@ -4189,13 +4207,16 @@
                 /** @type {any} */
                 var payload = { sessionId: sessionId, provider: curRoute.provider, model: curRoute.model }
                 if (opt.effort !== undefined) payload.reasoningEffort = opt.effort
+                // 与 rename 同一口径（#39-1）：回包期间面板可能已被关掉或换成了
+                // 另一个面板，只在还是发起时的面板上收尾。
+                var thenSheet = sheetEl
                 Rpc.rpc('session.selectModel', payload).then(function (r) {
                   if (r && r.selected && chat && chat.id === sessionId) {
                     chat.projections = chat.projections || {}
                     chat.projections.modelSelection = { next: r.selected, lastUsed: (chat.projections.modelSelection || {}).lastUsed || null }
                     paintModelSeat()
                   }
-                  closeSheet()
+                  if (sheetEl === thenSheet) closeSheet()
                 }).catch(function (e) {
                   console.error('[selectModel effort]', e)
                   // 此前的 toast 是「模型列表不可用」，语义错位；超时已有统一提示。
@@ -4681,6 +4702,9 @@
     }, 250)
   }
   function route() {
+    // 切视图不关面板（#39-7 维持）：模态壳已把背景 inert，面板开着时用户碰不到
+    // 底下的列表/会话；hash 变化多由程序触发（回列表、进会话），强关面板反而
+    // 打断用户的输入。面板内的 RPC 各自带视图/面板守卫。
     closeAnswer()
     var h = location.hash || '#/'
     var m = h.match(/^#\/s\/(.+)$/)

@@ -3576,3 +3576,155 @@ test('a failed approval answer stays pending and is announced', async (t) => {
   assert.equal(app.document.querySelector('.hd .pending').hidden, false)
   assert.deepEqual(app.errors.filter((e) => !String(e).startsWith('[answer]')), [])
 })
+
+// ── 二轮 review 区 3（#39）：迟到回包的面板身份、下载视图守卫、长按节点存活 ──────
+
+test('a rename reply does not close a sheet the user opened meanwhile', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  const real = app.window.fetch.bind(app.window)
+  let release
+  const gate = new Promise((r) => { release = r })
+  app.window.fetch = async (url, init) => {
+    if (String(url).endsWith('/api/workspace/rename')) await gate
+    return real(url, init)
+  }
+  const openRename = async () => {
+    app.document.querySelectorAll('.ws-menu')[0].click()
+    await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+    ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('Rename workspace')).click()
+    await waitFor(() => app.document.querySelector('.sheet input'))
+    return app.document.querySelector('.sheet input')
+  }
+  // 第一段：回包前用户已 Esc 关掉面板、打开了设置面板
+  const input = await openRename()
+  input.value = 'Renamed W One'
+  input.dispatchEvent(new app.window.Event('input', { bubbles: true }))
+  ;[...app.document.querySelectorAll('.sheet-actions button')].find((b) => !b.textContent.includes('Cancel')).click()
+  await sleep(40)
+  app.document.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await waitFor(() => !app.document.querySelector('.sheet'))
+  app.document.querySelector('.hd button[aria-label="Settings"]').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  release()
+  await sleep(60)
+  assert.ok(app.document.querySelector('.sheet .sheet-item.danger'), 'the settings sheet the user opened stays open')
+  // 第二段：回包前打开了另一个面板（会话操作）
+  release = null
+  const gate2 = new Promise((r) => { release = r })
+  app.window.fetch = async (url, init) => {
+    if (String(url).endsWith('/api/workspace/rename')) await gate2
+    return real(url, init)
+  }
+  const input2 = await openRename()
+  input2.value = 'Renamed again'
+  input2.dispatchEvent(new app.window.Event('input', { bubbles: true }))
+  ;[...app.document.querySelectorAll('.sheet-actions button')].find((b) => !b.textContent.includes('Cancel')).click()
+  await sleep(40)
+  // 另一个面板用新建会话面板（长按路径在 jsdom 下不稳，设置面板第一段已用）
+  app.document.querySelector('.hd button[aria-label="New session"]').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  release()
+  await sleep(60)
+  assert.ok([...app.document.querySelectorAll('.sheet .sheet-item')].some((b) => b.textContent.includes('New workspace')), 'the new-session sheet opened meanwhile stays open')
+})
+
+test('a download reply after leaving the session does not pop the file panel on the list', async (t) => {
+  const app = createApp({ rpc: { '/api/workspaceFiles/list': () => ({ entries: [{ type: 'file', name: 'a.txt' }] }) } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  emitSnapshot(app, [])
+  await waitFor(() => app.document.querySelector('.c-attach'))
+  // 闸门挡住 workspaceFiles/list：点了 Download 后回包被扣住
+  const real = app.window.fetch.bind(app.window)
+  let release
+  const gate = new Promise((r) => { release = r })
+  app.window.fetch = async (url, init) => {
+    if (String(url).endsWith('/api/workspaceFiles/list')) await gate
+    return real(url, init)
+  }
+  app.document.querySelector('.c-attach').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('Download')).click()
+  await sleep(40)
+  app.window.history.replaceState(null, '', '#/')
+  app.window.dispatchEvent(new app.window.Event('hashchange'))
+  await waitFor(() => app.document.querySelector('.srow'))
+  release()
+  await sleep(80)
+  assert.equal(app.document.querySelector('.sheet'), null, 'no download panel pops on the list after the user left')
+  // 对照：留在会话页时面板正常弹出（闸门移除后重开一次）
+  app.window.fetch = real
+  await openChat(app)
+  emitSnapshot(app, [])
+  await waitFor(() => app.document.querySelector('.c-attach'))
+  app.document.querySelector('.c-attach').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('Download')).click()
+  await waitFor(() => [...app.document.querySelectorAll('.sheet .sheet-item')].some((b) => b.textContent.includes('a.txt')))
+})
+
+test('a long press on a row re-rendered mid-hold does not open the session sheet', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  const row = [...app.document.querySelectorAll('.srow')].find((n) => n.textContent.includes('Alpha'))
+  const touch = new app.window.Event('touchstart', { bubbles: true })
+  Object.defineProperty(touch, 'touches', { value: [{ clientX: 10, clientY: 10 }] })
+  row.dispatchEvent(touch)
+  // 计时未到先重渲染：搜索输入即时重建行，旧节点已摘出文档
+  await sleep(120)
+  const search = app.document.querySelector('.search-input')
+  search.value = 'alph'
+  search.dispatchEvent(new app.window.Event('input', { bubbles: true }))
+  await sleep(560)
+  assert.equal(app.document.querySelector('.sheet-title'), null, 'the detached node no longer opens the sheet')
+  assert.equal(app.errors.length, 0)
+  // 对照：新行上的长按照常工作
+  const fresh = [...app.document.querySelectorAll('.srow')].find((n) => n.textContent.includes('Alpha'))
+  const touch2 = new app.window.Event('touchstart', { bubbles: true })
+  Object.defineProperty(touch2, 'touches', { value: [{ clientX: 10, clientY: 10 }] })
+  fresh.dispatchEvent(touch2)
+  await sleep(560)
+  assert.equal(app.document.querySelector('.sheet-title').textContent, 'Session actions')
+})
+
+test('a late effort reply does not close a sheet the user opened meanwhile', async (t) => {
+  const app = createApp({ rpc: {
+    'session/modelCatalog': () => ({ groups: [{ id: 'prov1', models: [{
+      id: 'm1', name: 'Model One', model: 'm1',
+      reasoning: { defaultEffort: 'low', efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] },
+    }] }] }),
+  } })
+  t.after(() => app.dom.window.close())
+  await openChat(app)
+  app.ws.emit('sf-s1', {
+    type: 'snapshot', header: { running: false }, cursor: 10, hasMore: false,
+    projections: { values: { modelSelection: { next: { provider: 'prov1', model: 'm1', reasoningEffort: 'low' } } } },
+    records: [],
+  })
+  await waitFor(() => app.document.querySelector('.hd .hd-model') && app.document.querySelector('.hd .hd-model').textContent === 'm1')
+  const real = app.window.fetch.bind(app.window)
+  let release
+  const gate = new Promise((r) => { release = r })
+  app.window.fetch = async (url, init) => {
+    if (String(url).endsWith('/api/session/selectModel')) await gate
+    return real(url, init)
+  }
+  app.document.querySelector('.hd .hd-model').click()
+  await waitFor(() => app.document.querySelectorAll('.effort-chip').length === 2)
+  ;[...app.document.querySelectorAll('.effort-chip')].find((c) => c.textContent === 'High').click()
+  await sleep(40)
+  // 回包前 Esc 关掉模型面板、打开设置面板：rename 与 effort 同一身份守卫（#39-1）
+  app.document.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await waitFor(() => !app.document.querySelector('.sheet'))
+  app.document.querySelector('.hd button[aria-label="More"]').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  release()
+  await sleep(60)
+  assert.ok([...app.document.querySelectorAll('.sheet .sheet-item')].some((b) => b.textContent.includes('Archive this session')), 'the session sheet opened meanwhile stays open')
+  assert.equal(app.document.querySelectorAll('.effort-chip').length, 0, 'no effort chips flashed back in')
+  assert.deepEqual(app.errors.filter((e) => !String(e).includes('[selectModel effort]')), [])
+})

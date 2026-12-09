@@ -402,7 +402,11 @@
   var LANG_KEY = I18n.LANG_KEY
 
   // 【数据层】markdown 渲染器与链接白名单
-  // ── markdown (vendored markdown-it; raw HTML disabled) ─────
+  // ── markdown (vendored markdown-it 14.3.3; raw HTML disabled) ─────
+  // vendor 固定在 14 线收官版 14.3.3：14.1.0 落后三个带安全修复的版本（linkify
+  // inline rule 高 CPU 回归、fuzzy link 替换与链接引用定义的二次复杂度，其中
+  // CVE-2026-111758 默认选项即可触发）；升级由 19 条载荷矩阵与 20k 星号 500ms
+  // 渲染护栏钉住。15 是破坏性大版本（linkify-it 6、包布局改 dist），另开评估。
   /** @type {any} */
   var md = null
   try {
@@ -436,7 +440,11 @@
         return self.renderToken(tokens, idx, options)
       }
     }
-  } catch (e) { console.error('[md init]', e) }
+  } catch (e) {
+    console.error('[md init]', e)
+    // 初始化失败降级为纯文本渲染（renderMd 返回 null，消息按换行保留展示），不弹
+    // toast：首屏一次性提示噪音大于收益，已有用例钉住降级路径（#40-4 维持）。
+  }
   /** @param {*} text @returns {string | null} */
   function renderMd(text) {
     if (!md) return null
@@ -3811,6 +3819,7 @@
     var cur = currentModelSel()
     if (!cur) { chat.modelBtn.textContent = T.modelPick; return }
     var seat = modelSeatLabel(cur, (state.modelCatalog && state.modelCatalog.groups) || [])
+    // 目录失败时回退显示原始 model id（模型面板另有错误态与重试），不加占位文案（#40-3 维持）。
     chat.modelBtn.textContent = seat || cur.model
   }
 

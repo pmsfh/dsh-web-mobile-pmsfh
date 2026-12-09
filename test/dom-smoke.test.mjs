@@ -4,6 +4,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { createHash } from 'node:crypto'
 import vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
 import { JSDOM, VirtualConsole } from 'jsdom'
@@ -3727,4 +3728,90 @@ test('a late effort reply does not close a sheet the user opened meanwhile', asy
   assert.ok([...app.document.querySelectorAll('.sheet .sheet-item')].some((b) => b.textContent.includes('Archive this session')), 'the session sheet opened meanwhile stays open')
   assert.equal(app.document.querySelectorAll('.effort-chip').length, 0, 'no effort chips flashed back in')
   assert.deepEqual(app.errors.filter((e) => !String(e).includes('[selectModel effort]')), [])
+})
+
+
+// ── 二轮 review 区 6（#40）：vendor 14.3.3 升级后的载荷矩阵固化与渲染耗时护栏 ────
+
+test('the 19-payload matrix renders inert: no script, no on*, whitelisted hrefs, external links carry target/rel', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  const J = 'java' + 'script'
+  const S = '<' + 'scr' + 'ipt'
+  const payloads = [
+    'raw html with handler: <a href="https://ok.example" onclick="window.__x=1">c</a>',
+    'autolink <' + J + ':alert(1)>',
+    'angle link [x](<' + J + ':alert(1)>)',
+    'vbscript [x](vbscript:msgbox(1))',
+    'upper [x](' + J.toUpperCase() + ':alert(1))',
+    'img data ![x](data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=)',
+    'img js ![x](' + J + ':alert(1))',
+    'proto relative [x](//evil.example/x)',
+    'no slash [x](https:evil.example)',
+    'entity [x](&#106;avascript:alert(1))',
+    'tab [x](java\tscript:alert(1))',
+    'newline [x](java\nscript:alert(1))',
+    'linkify www.evil.example/x',
+    'img alt inject ![<img src=x onerror=window.__x=2>](https://ok.example/a.png)',
+    'code fence\n~~~js\n</code></pre>' + S + '>window.__x=3</scr' + 'ipt>\n~~~',
+    'inline ' + String.fromCharCode(96) + '<img src=x onerror=window.__x=4>' + String.fromCharCode(96),
+    'table\n| a | b |\n|---|---|\n| ' + S + '>window.__x=5</scr' + 'ipt> | [j](' + J + ':1) |',
+    'ref link [x][r]\n\n[r]: ' + J + ':alert(1)',
+    'html entity href [x](https://ok.example/?q=' + S + '>alert(1)</scr' + 'ipt>)',
+  ]
+  emitSnapshot(app, payloads.map((text, i) => ({ event: {
+    seq: i + 1, type: 'assistant/message', time: Date.now(),
+    data: { turn: i + 1, step: 1, message: { content: [{ type: 'text', text }] } },
+  } })))
+  await waitFor(() => app.document.querySelectorAll('.msg.assistant .md').length === payloads.length)
+  const mds = [...app.document.querySelectorAll('.msg.assistant .md')]
+  for (const box of mds) {
+    assert.equal(box.querySelectorAll('script').length, 0, 'no script elements')
+    const onAttrs = [...box.querySelectorAll('*')].filter((n) => [...n.attributes].some((a) => /^on/i.test(a.name)))
+    assert.deepEqual(onAttrs.map((n) => n.tagName), [], 'no on* attributes')
+    for (const a of box.querySelectorAll('a')) {
+      const href = a.getAttribute('href') || ''
+      assert.match(href, /^(https?:|mailto:)/, 'href whitelisted, got: ' + href)
+      if (/^https?:/i.test(href)) {
+        assert.equal(a.getAttribute('target'), '_blank', 'external link opens a new tab: ' + href)
+        assert.match(a.getAttribute('rel') || '', /noopener/, 'external link blocks opener')
+      }
+    }
+    for (const img of box.querySelectorAll('img')) {
+      assert.doesNotMatch(img.getAttribute('src') || '', /^https?:/, 'remote images degrade to plain links')
+    }
+  }
+  assert.equal(app.window.__x, undefined, 'no handler ever ran')
+  assert.deepEqual(app.errors.filter((e) => !String(e).includes('[md]')), [])
+})
+
+test('a 20k-star pathological input renders far under the 500ms budget', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  // 护栏依赖 vendor markdown-it 就位：缺席时这条就测的是降级路径，没有意义。
+  assert.equal(typeof app.window.markdownit, 'function', 'vendor markdown-it must be present')
+  const md = app.window.markdownit({ html: false, linkify: true, breaks: false })
+  md.validateLink = (url) => /^(https?:|mailto:)/i.test(String(url || ''))
+  const t0 = performance.now()
+  md.render('*'.repeat(20000) + 'https://a.example/x')
+  const cost = performance.now() - t0
+  assert.ok(cost < 500, '20k-star render took ' + cost.toFixed(0) + 'ms — watch CVE-2026-111758-class quadratic complexity')
+})
+
+
+test('the vendored markdown-it stays at the audited 14.3.3 build (sha256 pin)', () => {
+  // 渲染耗时护栏区分不了相邻版本（两版同量级），vendor 文件本身要钉住：
+  // 哈希变化时重新核对 upstream CHANGELOG 与安全公告，再更新这里的期望值。
+  const sha = createHash('sha256')
+    .update(fs.readFileSync(new URL('../mobile/vendor/markdown-it.min.js', import.meta.url)))
+    .digest('hex')
+  assert.equal(
+    sha,
+    '494ba53db1aac9f676317dda7062bd9545b5f0bbe3f12b0ab1ab4f813825cfb0',
+    'vendor markdown-it.min.js changed — re-check upstream changelog and advisories, then update this pin',
+  )
 })

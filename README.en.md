@@ -265,6 +265,18 @@ plugin adapts (see Compatibility).
 - Model output is rendered by markdown-it (`html: false`), and links are
   limited to `http/https/mailto`; HTML responses carry CSP, nosniff,
   no-referrer, and `X-Frame-Options: DENY`
+- Live connections (WebSocket) rely on the browser interpreting
+  `connect-src 'self'` as covering same-origin ws/wss per the CSP3
+  semantics; iOS 15 and earlier WebKit do not support that interpretation,
+  and when the CSP blocks the connection the page only shows the connection
+  error and retries with backoff — the list and the chat view will not
+  refresh on their own. The CSP is deliberately not widened to explicit
+  `ws:` / `wss:` (that would allow any host); users on affected systems
+  should update their browser
+- Remote images in replies render as plain links (`img-src` only allows
+  `self` and `data:`): `![](https://…)` becomes a tappable link instead of
+  a loaded image, so tracking pixels cannot leak the visitor IP to
+  third-party image hosts
 
 ## Self-check & Troubleshooting
 

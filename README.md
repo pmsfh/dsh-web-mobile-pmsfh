@@ -177,6 +177,14 @@ dsh-web-mobile-pmsfh/
 - 模型输出经 markdown-it 渲染（`html: false`），链接限定
   `http/https/mailto`；HTML 响应带 CSP、nosniff、no-referrer 与
   `X-Frame-Options: DENY`
+- 实时连接（WebSocket）依赖浏览器按 CSP3 语义把 `connect-src 'self'`
+  解释为覆盖同源 ws/wss；iOS 15 及更早的 WebKit 不支持这一解释，连接被
+  CSP 拦下时页面只显示连接异常并按退避重试，列表与会话不会自动更新——
+  不把 CSP 放宽到显式 `ws:` / `wss:`（会放开任意主机），受影响环境的
+  用户请升级系统浏览器
+- 回复里的外域图片按纯链接渲染（`img-src` 只放行 `self` 与 `data:`）：
+  `![](https://…)` 会变成可点的链接而不是加载图片，避免追踪像素把访问者
+  IP 暴露给第三方图床
 
 ## 自检与排查
 

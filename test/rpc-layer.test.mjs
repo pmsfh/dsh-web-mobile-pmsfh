@@ -128,7 +128,15 @@ test('timeout errors carry the marker callers check', () => {
 })
 
 test('401 goes to the login page rather than surfacing as an RPC error', () => {
-  assert.match(body, /if \(r\.status === 401\) \{ gotoLogin\(\); throw new Error\('unauthorized'\) \}/)
+  // 不读 body 的分支各自 settle；200 路径的定时器要活到 json() 完成（#37-2）。
+  assert.match(body, /if \(r\.status === 401\) \{ settle\(\); gotoLogin\(\); throw new Error\('unauthorized'\) \}/)
+})
+
+test('the timeout window covers the body: a mid-body abort still carries the marker', () => {
+  // 响应头到了不能清定时器；json() 阶段被中止抛的是 AbortError，要转成带标记的错误，
+  // 否则调用方的 catch 会再弹一次失败提示。
+  assert.match(body, /return r\.json\(\)\.then\(function \(full\) \{ settle\(\); return full \}, function \(e\) \{\s*settle\(\)\s*throw ctrl\.signal\.aborted \? timedOut\(\) : e\s*\}\)/)
+  assert.doesNotMatch(body, /\}\)\.then\(function \(r\) \{\s*settle\(\)/, 'settle must not run as soon as the headers arrive')
 })
 
 test('the private helpers stay inside the namespace', () => {

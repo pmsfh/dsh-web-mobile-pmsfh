@@ -518,22 +518,30 @@
       var ctrl = new AbortController()
       var timer = setTimeout(function () { ctrl.abort(); toast(T.rpcTimeout) }, timeoutMs || RPC_TIMEOUT_MS)
       var settle = function () { clearTimeout(timer) }
+      var timedOut = function () {
+        var te = /** @type {Error & {timeout?: boolean}} */ (new Error('rpc timeout'))
+        te.timeout = true
+        return te
+      }
       return fetch('/api/' + endpoint, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ type: 'client-request', rpcId: rpcId(), method: endpoint, payload: { args: map[1](payload || {}) } }),
         signal: ctrl.signal,
       }).then(function (r) {
-        settle()
-        if (r.status === 401) { gotoLogin(); throw new Error('unauthorized') }
-        if (!r.ok) throw new Error('HTTP ' + r.status)
-        return r.json()
+        if (r.status === 401) { settle(); gotoLogin(); throw new Error('unauthorized') }
+        if (!r.ok) { settle(); throw new Error('HTTP ' + r.status) }
+        // 超时窗口覆盖整个回包：响应头到了不算完，body 读完才清定时器（#37-2）。
+        // body 阶段被中止时 json() 抛的是 AbortError，不带标记，调用方会再弹一次
+        // 失败提示——按 signal 状态转成带 timeout 标记的错误，与头阶段的收口一致。
+        return r.json().then(function (full) { settle(); return full }, function (e) {
+          settle()
+          throw ctrl.signal.aborted ? timedOut() : e
+        })
       }, function (e) {
         settle()
         if (!ctrl.signal.aborted) throw e
-        var te = /** @type {Error & {timeout?: boolean}} */ (new Error('rpc timeout'))
-        te.timeout = true
-        throw te
+        throw timedOut()
       }).then(function (full) {
         var res = full && full.result
         if (!res) throw new Error('bad envelope')
@@ -594,6 +602,26 @@
   var STREAM_EVENTS = 'ev'       // $events 的 streamId
   /** @type {string | null} 当前聊天会话的 session/follow streamId */
   var followStreamId = null      // 当前聊天会话的 session/follow streamId
+  /** @type {Object.<string, boolean>} 本连接内已告警过的全局流（每个 streamId 只告警一次） */
+  var streamWarned = Object.create(null)
+  /** 本连接内 workspace/follow 流是否已重开过一次（防错误循环） */
+  var wsStreamRetried = false
+
+  /**
+   * 全局流（$events / workspace/follow）的 error 帧。每条流每连接只告警一次；
+   * workspace/follow 失败时重开一次（归档集只能从它的 baseline 拿，0.2.2 宿主
+   * 没有 workspace 的一元刷新接口），再失败保持「全在未分组」降级。
+   * @param {string} streamId @param {any} err
+   */
+  function onStreamError(streamId, err) {
+    if (!streamWarned[streamId]) {
+      streamWarned[streamId] = true
+      console.warn('[stream]', streamId, err)
+    }
+    if (streamId !== STREAM_WS || wsStreamRetried) return
+    wsStreamRetried = true
+    openStream(STREAM_WS, 'workspace/follow', {})
+  }
 
   /** @param {'wait' | 'on' | 'bad'} state */
   function setConn(state) {
@@ -670,6 +698,9 @@
       setConn('on')
       muxEverOpen = true
       pendingClearOnReady = wasDown
+      // 新连接从头算：全局流的告警去重与 workspace/follow 的一次性重开都按连接计。
+      streamWarned = Object.create(null)
+      wsStreamRetried = false
       openStream(STREAM_EVENTS, '$events', {})
       openStream(STREAM_WS, 'workspace/follow', {})
       // 重连语义：流重开 = 快照重基线（官方契约 reopen+refetch 的 rc.1 形态）
@@ -682,7 +713,11 @@
       try { f = JSON.parse(ev.data) } catch (e) { return }
       if (!f || !f.streamId) return
       if (f.type === 'error') {
-        if (followStreamId && f.streamId === followStreamId) onFollowError(f.error)
+        if (followStreamId && f.streamId === followStreamId) return onFollowError(f.error)
+        // 全局流的 error 帧此前静默丢弃：workspace/follow 被拒时归档集永远未知，
+        // 列表只能按「全在未分组」兜底，用户不知道原因（#37-4）。0.2.2 宿主没有
+        // workspace 的一元刷新接口，只能重开一次流；再失败只告警并保持降级。
+        onStreamError(f.streamId, f.error)
         return
       }
       if (f.type !== 'item') return
@@ -798,7 +833,7 @@
     var sid = followStreamId.slice(3)
     if (v.type === 'snapshot') {
       if (state.view !== 'chat' || chat.id !== sid) return
-      chat.events = mergeSnapshotEvents(chat.events || [], v.records || [], v.cursor)
+      chat.events = mergeSnapshotEvents(chat.events || [], Array.isArray(v.records) ? v.records : [], v.cursor)
       chat.cursor = typeof v.cursor === 'number' ? v.cursor : 0
       chat.hasMore = !!v.hasMore
       chat.projections = (v.projections && v.projections.values) || null
@@ -839,7 +874,11 @@
   }
   /** @param {WorkspaceBaselineValue} [b] */
   function applyWorkspaceBaseline(b) {
-    state.workspaces = (b && b.items) || []
+    // 基线缺失（null / undefined）是契约违反，不是「没有工作区」：保留现有列表与
+    // 归档集，只标记基线已到，避免一次坏帧把工作区清空（#37-5）。items 为空数组
+    // 是合法状态（用户删光了），照常应用。
+    if (b == null) { state.wsReady = true; return }
+    state.workspaces = b.items || []
     state.archived = Object.create(null)
     var ids = (b && b.archivedSessionIds) || []
     for (var i = 0; i < ids.length; i++) state.archived[ids[i]] = true
@@ -879,7 +918,8 @@
     }
     if (v.type === 'upsert') {
       var w = v.workspace
-      if (!w) return
+      // 缺 workspaceId 的工作区进不了 remove / order 的对账，推入即幽灵组（#37-6）。
+      if (!w || typeof w.workspaceId !== 'string' || !w.workspaceId) return
       var at = -1
       for (var i = 0; i < state.workspaces.length; i++) if (state.workspaces[i].workspaceId === w.workspaceId) at = i
       if (at >= 0) state.workspaces[at] = w
@@ -891,6 +931,8 @@
       rebuildMemberOf(); scheduleRefresh(true); return
     }
     if (v.type === 'order') {
+      // 畸形帧防御：缺 workspaceIds 时在 onmessage 回调里抛 TypeError（#37-3）。
+      if (!Array.isArray(v.workspaceIds)) return
       var rank = Object.create(null)
       for (var oi = 0; oi < v.workspaceIds.length; oi++) rank[v.workspaceIds[oi]] = oi
       state.workspaces.sort(function (a, b) { return (rank[a.workspaceId] === undefined ? 999 : rank[a.workspaceId]) - (rank[b.workspaceId] === undefined ? 999 : rank[b.workspaceId]) })
@@ -2360,6 +2402,8 @@
         var sid = createdSid; createdSid = null
         var wid = createdWsId; createdWsId = null
         if (sid) archiveSessionNow(sid, { silent: true })
+        // 回滚失败保持静默（#37-9）：这是用户已离开的清理动作，弹提示只会让他困惑
+        // 「我没删过东西」；服务端留下一个空工作区的代价由下一次手动删除兜底。
         if (wid) Rpc.rpc('workspace.delete', { workspaceId: wid }).catch(function (/** @type {any} */ e2) { console.error('[ws rollback]', e2) })
       },
       // 落定失败留在面板（#34-2）：按钮变重试，提示行常驻说明（toast 会消失）。
@@ -2667,6 +2711,7 @@
         if (!ws || !ws.workspaceId) { toast(T.wsCreateFail); if (hooks && hooks.onCreateFail) hooks.onCreateFail(); return }
         // 取消检查（#34 复审-1）：面板已关、会话未建——回滚本次新建的工作区
         // （onWorkspaceCreated 还没调、标记未置，用局部 id 直接删）。
+        // 回滚失败保持静默，取舍同 cancelCleanup 的那条注释（#37-9）。
         if (hooks.isCancelled()) {
           Rpc.rpc('workspace.delete', { workspaceId: ws.workspaceId }).catch(function (e2) { console.error('[ws rollback]', e2) })
           if (hooks && hooks.onCreateFail) hooks.onCreateFail()

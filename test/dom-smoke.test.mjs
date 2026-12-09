@@ -51,6 +51,9 @@ function makeWebSocketClass() {
       this.readyState = 1
       if (this.onopen) this.onopen({})
     }
+    error() {
+      if (this.onerror) this.onerror({})
+    }
     emit(streamId, value) {
       if (this.onmessage) this.onmessage({ data: JSON.stringify({ type: 'item', streamId, value }) })
     }
@@ -158,10 +161,18 @@ function createApp(opts = {}) {
   }
   for (const [name, value] of Object.entries(opts.cssVars || {})) window.document.documentElement.style.setProperty(name, value)
   const context = dom.getInternalVMContext()
-  if (opts.longTimerMs || opts.timerLog) {
-    // 只缩短长定时器（rpc 的超时），重连退避等短定时器照旧；记下原始时长再缩。
+  if (opts.longTimerMs || opts.timerLog || opts.reconnectMs) {
+    // 只缩短长定时器（rpc 的超时），记下原始时长再缩。opts.reconnectMs 把重连退避
+    // （800ms 起、上限 15s）与断开满 10 秒的红灯判定这类中等定时器也缩到指定值，
+    // 只在测断线链路时开；配合 opts.mockNow 推进 Date.now（红灯判定读真实时钟）。
     context.__timerLog = opts.timerLog || []
-    vm.runInContext(`(function () { var real = setTimeout; setTimeout = function (fn, ms) { __timerLog.push(ms); return real(fn, ${opts.longTimerMs ? `ms >= 60000 ? ${Number(opts.longTimerMs)} : ms` : 'ms'}) } })()`, context)
+    const long = opts.longTimerMs ? `ms >= 60000 ? ${Number(opts.longTimerMs)} : ms` : 'ms'
+    const scaled = opts.reconnectMs ? `ms >= 300 && ms < 60000 ? ${Number(opts.reconnectMs)} : (${long})` : long
+    vm.runInContext(`(function () { var real = setTimeout; setTimeout = function (fn, ms) { __timerLog.push(ms); return real(fn, ${scaled}) } })()`, context)
+  }
+  if (opts.mockNow) {
+    context.__now = Date.now()
+    vm.runInContext('(function () { Date.now = function () { return __now } })()', context)
   }
   if (!opts.noMarkdown) {
     vm.runInContext(mdSource, context, { filename: mdPath })
@@ -175,7 +186,7 @@ function createApp(opts = {}) {
   ws.emit('ev', { type: 'ready', clientId: 'client-1' })
   ws.emit('ws', { type: 'baseline', value: { items: opts.workspaces || WORKSPACES, archivedSessionIds: ARCHIVED } })
 
-  return { dom, window, document: window.document, ws, calls, errors }
+  return { dom, window, document: window.document, ws, calls, errors, tick: (ms) => { if (opts.mockNow) context.__now += ms } }
 }
 
 // 记下 toast 先后显示过的文字：toast 复用同一个 .mtoast 元素，只改它的文本节点。
@@ -3235,4 +3246,333 @@ test('a removed frame for the open session returns to the list and says so', asy
   await sleep(60)
   assert.equal(app.document.location.hash, '#/s/s2')
   assert.deepEqual(toasts, ['Session was deleted'])
+})
+
+// ── 二轮 review 区 1（#37）：断线重连、回包超时窗口、畸形帧、错误路径 ──────────
+// 重连链路此前在 jsdom 下零覆盖：FakeWebSocket 只能 emit，退避与红灯判定又读真实
+// 时钟。现在 ws.close() / error() 走断线，opts.reconnectMs 把退避（800ms 起）与
+// 红灯定时器缩短，opts.mockNow + app.tick() 推进 Date.now（红灯判定读它）。
+
+test('a dropped mux socket reconnects with backoff and reopens every stream', async (t) => {
+  const timerLog = []
+  const app = createApp({ reconnectMs: 15, timerLog })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  const sockets = () => app.window.WebSocket.instances
+  const conn = () => app.document.querySelector('.conn')
+  assert.equal(sockets().length, 1)
+  assert.match(conn().className, /\bon\b/)
+  await openChat(app)
+  const old = sockets()[0]
+  const sentBefore = old.sent.length
+  old.close()
+  assert.match(conn().className, /\bwait\b/)
+  assert.equal(conn().textContent, 'Connecting')
+  await waitFor(() => sockets().length === 2)
+  const fresh = sockets()[1]
+  assert.equal(fresh.sent.length, 0, 'nothing is sent before onopen')
+  fresh.open()
+  assert.match(conn().className, /\bon\b/)
+  assert.deepEqual(fresh.sent.filter((f) => f.type === 'open').map((f) => f.endpoint).sort(), ['$events', 'session/follow', 'workspace/follow'])
+  assert.equal(old.sent.length, sentBefore, 'the superseded socket sends nothing')
+  // 快照重基线落在新 socket 上
+  fresh.emit('sf-s1', { type: 'snapshot', header: { running: false }, cursor: 10, hasMore: false, projections: { values: {} }, records: [] })
+  await sleep(30)
+  assert.ok(app.document.querySelector('.chat'))
+  // 成功连上过就清零退避计数：再断一次，首次退避回到 800（连续失败才递增，
+  // 见下一条用例）。红灯 10 秒与目录 60 秒的定时器不在其列。
+  fresh.close()
+  await waitFor(() => sockets().length === 3)
+  const backoffs = timerLog.filter((ms) => ms === 800 || ms === 1280)
+  assert.deepEqual(backoffs, [800, 800])
+})
+
+test('coming back online reconnects at once and resets the backoff', async (t) => {
+  const timerLog = []
+  const app = createApp({ reconnectMs: 15, timerLog })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  const sockets = () => app.window.WebSocket.instances
+  const conn = () => app.document.querySelector('.conn')
+  sockets()[0].close()
+  await waitFor(() => sockets().length === 2)
+  sockets()[1].close() // 第一次重连失败：退避计数与失败次数都往上走
+  const n = sockets().length
+  app.window.dispatchEvent(new app.window.Event('online'))
+  assert.equal(sockets().length, n + 1, 'online reconnects immediately, not after the backoff')
+  await sleep(40)
+  assert.equal(sockets().length, n + 1, 'the scheduled retry is cancelled, no extra socket')
+  const fresh = sockets()[n]
+  fresh.open()
+  assert.match(conn().className, /\bon\b/)
+  // 800 → 1280 是连续失败的递增；online 清零后首次退避回到 800
+  fresh.close()
+  await waitFor(() => sockets().length === n + 2)
+  const backoffs = timerLog.filter((ms) => ms === 800 || ms === 1280 || ms === 2048)
+  assert.deepEqual(backoffs, [800, 1280, 800])
+})
+
+test('frames and late events from a superseded socket are ignored', async (t) => {
+  const app = createApp({ reconnectMs: 15 })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  const sockets = () => app.window.WebSocket.instances
+  const heads = () => app.document.querySelectorAll('.ws-head').length
+  assert.equal(heads(), 3, 'two workspaces plus the Ungrouped bucket')
+  const old = sockets()[0]
+  old.close()
+  await waitFor(() => sockets().length === 2)
+  const fresh = sockets()[1]
+  fresh.open()
+  const sentBefore = fresh.sent.length
+  const oldSent = old.sent.length
+  // 旧 socket 迟到的 open：不重开流、不碰连接灯
+  old.open()
+  assert.equal(fresh.sent.length, sentBefore)
+  assert.equal(old.sent.length, oldSent)
+  // 旧 socket 上的帧：不渲染
+  old.emit('ws', { type: 'baseline', value: { items: [], archivedSessionIds: [] } })
+  await sleep(40)
+  assert.equal(heads(), 3)
+  // 同一帧走新 socket：生效（只剩 W One 与未分组桶）
+  fresh.emit('ws', { type: 'baseline', value: { items: [WORKSPACES[0]], archivedSessionIds: [] } })
+  await sleep(40)
+  assert.equal(heads(), 2)
+})
+
+test('two failed reconnects ten seconds after the drop turn the light red', async (t) => {
+  const app = createApp({ reconnectMs: 15, mockNow: true })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  const sockets = () => app.window.WebSocket.instances
+  const conn = () => app.document.querySelector('.conn')
+  sockets()[0].close()
+  await waitFor(() => sockets().length === 2)
+  sockets()[1].close() // 第二次失败：次数够了，但断开还不满 10 秒
+  await sleep(40)
+  assert.match(conn().className, /\bwait\b/, 'still connecting inside the ten-second window')
+  app.tick(10001)
+  sockets()[2].close()
+  await waitFor(() => /\bbad\b/.test(conn().className))
+  assert.equal(conn().textContent, 'Disconnected')
+})
+
+test('a reply whose body never finishes is cut off at the timeout and said once', async (t) => {
+  const app = createApp({ longTimerMs: 20 })
+  t.after(() => app.dom.window.close())
+  const real = app.window.fetch.bind(app.window)
+  let bodyStarted = 0
+  app.window.fetch = async (url, init) => {
+    if (!String(url).endsWith('/api/workspaceFiles/list')) return real(url, init)
+    // 响应头立刻到，body 一直不结束，直到被中止
+    return {
+      ok: true, status: 200, headers: { get: () => null },
+      json: () => new Promise((_, reject) => { bodyStarted++; init.signal.addEventListener('abort', () => reject(new app.window.DOMException('aborted', 'AbortError'))) }),
+    }
+  }
+  await openChat(app)
+  emitSnapshot(app, [])
+  await waitFor(() => app.document.querySelector('.c-attach'))
+  const toasts = watchToasts(app)
+  app.document.querySelector('.c-attach').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('Download')).click()
+  await waitFor(() => bodyStarted === 1)
+  await sleep(80)
+  assert.deepEqual(toasts, ['Request timed out, please retry'], 'the body-stage abort carries the timeout marker: one toast, no second one from the catch')
+  assert.equal(app.document.querySelector('.sheet'), null)
+})
+
+test('malformed workspace and snapshot frames are ignored instead of throwing', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  const errors = []
+  app.window.addEventListener('error', (e) => errors.push(e.message))
+  const groupOf = (title) => {
+    const row = [...app.document.querySelectorAll('.srow')].find((r) => r.textContent.includes(title))
+    const g = row && row.closest('.ws-group')
+    return g ? g.querySelector('.ws-head').textContent.trim() : '(none)'
+  }
+  const send = (value) => app.ws.emit('ws', value)
+  send({ type: 'order' })
+  send({ type: 'order', workspaceIds: 'w1' })
+  // 缺 workspaceId 但带着别人的会话：推入即幽灵组，重建归属时会把 s1 的映射覆盖成 undefined
+  send({ type: 'upsert', workspace: { title: 'no id', sessionIds: ['s1'] } })
+  send({ type: 'upsert' })
+  await sleep(750)
+  assert.deepEqual(errors, [])
+  assert.equal(app.document.querySelectorAll('.ws-head').length, 3, 'no ghost group for a workspace without an id')
+  assert.match(groupOf('Alpha'), /W One/, 's1 keeps its grouping')
+  await openChat(app)
+  app.ws.emit('sf-s1', { type: 'snapshot', header: { running: false }, cursor: 5, hasMore: false, projections: { values: {} }, records: 'oops' })
+  await sleep(40)
+  assert.deepEqual(errors, [])
+  assert.equal(app.document.querySelectorAll('.msg').length, 0)
+  // records 非数组按空处理后 chat.events 仍是数组：后续实时事件要能落进去并渲染
+  app.ws.emit('sf-s1', { type: 'event', event: { seq: 6, type: 'assistant/message', time: 1, data: { turn: 1, step: 1, message: { content: [{ type: 'text', text: 'after the malformed snapshot' }] } } } })
+  await waitFor(() => app.document.querySelectorAll('.msg').length === 1)
+  assert.deepEqual(errors, [])
+})
+
+test('a null baseline keeps the known workspaces while an empty one clears them', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  const heads = () => app.document.querySelectorAll('.ws-head').length
+  const titles = () => [...app.document.querySelectorAll('.srow')].map((r) => r.textContent)
+  assert.equal(heads(), 3)
+  app.ws.emit('ws', { type: 'baseline', value: null })
+  await sleep(40)
+  assert.equal(heads(), 3, 'a missing baseline is a contract breach, not "no workspaces"')
+  assert.equal(titles().filter((x) => x.includes('Archived')).length, 0, 'the archive set was kept too')
+  app.ws.emit('ws', { type: 'baseline', value: { items: [], archivedSessionIds: [] } })
+  await sleep(40)
+  assert.equal(heads(), 1, 'an empty baseline is a legitimate state and applies: only the Ungrouped bucket is left')
+  assert.equal(titles().filter((x) => x.includes('Archived')).length, 1)
+})
+
+test('an error frame on workspace/follow warns once and reopens the stream once', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  const warns = []
+  const realWarn = app.window.console.warn
+  app.window.console.warn = (...a) => { warns.push(a.map((x) => (x && typeof x === 'object' ? JSON.stringify(x) : String(x))).join(' ')) }
+  t.after(() => { app.window.console.warn = realWarn })
+  const raw = (frame) => app.ws.onmessage({ data: JSON.stringify(frame) })
+  const opens = () => app.ws.sent.filter((f) => f.type === 'open' && f.endpoint === 'workspace/follow').length
+  const n = opens()
+  raw({ type: 'error', streamId: 'ws', error: { code: 'workspace/denied', message: 'denied' } })
+  assert.equal(opens(), n + 1, 'workspace/follow is reopened once')
+  raw({ type: 'error', streamId: 'ws', error: { message: 'denied again' } })
+  assert.equal(opens(), n + 1, 'a second failure does not loop')
+  assert.equal(warns.filter((w) => w.includes('ws')).length, 1, 'warned once per stream')
+  raw({ type: 'error', streamId: 'ev', error: { message: 'denied' } })
+  assert.equal(opens(), n + 1, '$events is not reopened')
+  assert.equal(warns.length, 2)
+  assert.match(warns[0], /workspace\/denied/)
+})
+
+test('a failed session list shows the error state and the header refresh recovers', async (t) => {
+  let fail = true
+  const app = createApp({ rpc: { '/api/session/list': () => (fail ? { __error: 'boom' } : { items: SESSIONS }) } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelector('.err'))
+  assert.match(app.document.querySelector('.err').textContent, /Load failed/)
+  assert.equal(app.document.querySelectorAll('.srow').length, 0)
+  fail = false
+  app.document.querySelector('.hd button[aria-label="Refresh"]').click()
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  assert.equal(app.document.querySelector('.err'), null)
+})
+
+test('a failed rename keeps the form and re-enables save', async (t) => {
+  const app = createApp({ rpc: { '/api/workspace/rename': () => ({ __error: 'workspace/not-found' }) } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  const toasts = watchToasts(app)
+  app.document.querySelectorAll('.ws-menu')[0].click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('Rename workspace')).click()
+  await waitFor(() => app.document.querySelector('.sheet input'))
+  const input = app.document.querySelector('.sheet input')
+  input.value = 'Renamed'
+  input.dispatchEvent(new app.window.Event('input', { bubbles: true }))
+  const save = [...app.document.querySelectorAll('.sheet-actions button')].find((b) => !b.textContent.includes('Cancel'))
+  save.click()
+  await waitFor(() => toasts.length === 1)
+  assert.deepEqual(toasts, ['Rename failed'])
+  assert.equal(save.disabled, false, 'save is re-enabled for another try')
+  assert.ok(app.document.querySelector('.sheet input'), 'the rename form stays')
+  assert.equal(app.document.querySelectorAll('.ws-head')[0].textContent.includes('Renamed'), false)
+})
+
+test('a failed workspace delete is announced and the group stays', async (t) => {
+  const app = createApp({ rpc: { '/api/workspace/delete': () => ({ __error: 'boom' }) } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  const toasts = watchToasts(app)
+  app.document.querySelectorAll('.ws-menu')[0].click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('Delete workspace')).click()
+  await waitFor(() => app.document.querySelector('.cs-confirm'))
+  app.document.querySelector('.cs-confirm .btn-primary').click()
+  await waitFor(() => toasts.length === 1)
+  assert.deepEqual(toasts, ['Delete failed'])
+  assert.equal(app.document.querySelectorAll('.ws-head').length, 3, 'the group is still there')
+  assert.equal(app.document.querySelector('.cs-confirm'), null)
+})
+
+test('a failed new folder is announced and the create button re-enabled', async (t) => {
+  const app = createApp({ rpc: {
+    '/api/directoryPicker/list': () => DIR_LIST,
+    '/api/directoryPicker/createDirectory': () => ({ __error: 'EEXIST' }),
+  } })
+  t.after(() => app.dom.window.close())
+  await openNewSheet(app)
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('New workspace')).click()
+  await waitFor(() => app.document.querySelector('.sheet .dir-row'))
+  const toasts = watchToasts(app)
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('New folder')).click()
+  await waitFor(() => app.document.querySelector('.dir-newform input'))
+  const input = app.document.querySelector('.dir-newform input')
+  input.value = 'sub'
+  const mk = app.document.querySelector('.dir-mk')
+  mk.click()
+  await waitFor(() => toasts.length === 1)
+  assert.deepEqual(toasts, ['Failed to load folder'])
+  assert.equal(mk.disabled, false)
+  assert.ok(app.document.querySelector('.dir-newform'), 'the inline form stays for another try')
+})
+
+test('a failed upload is announced and the pending chip cleared', async (t) => {
+  const app = createApp({ rpc: { '/api/fileUploads/upload': () => ({ __error: 'too large' }) } })
+  t.after(() => app.dom.window.close())
+  await openChat(app)
+  emitSnapshot(app, [])
+  await waitFor(() => app.document.querySelector('.c-attach'))
+  await waitFor(() => app.calls.some((c) => c.path.endsWith('/api/session/modelCatalog')))
+  await sleep(120)
+  const toasts = watchToasts(app)
+  const realCreate = app.document.createElement.bind(app.document)
+  let picker = null
+  app.document.createElement = (tag, ...rest) => {
+    const n = realCreate(tag, ...rest)
+    if (tag === 'input') { picker = n; n.click = () => {} }
+    return n
+  }
+  app.document.querySelector('.c-attach').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('Add attachment')).click()
+  await waitFor(() => picker)
+  app.document.createElement = realCreate
+  Object.defineProperty(picker, 'files', { value: [new app.window.File(['hello'], 'a.txt')] })
+  picker.dispatchEvent(new app.window.Event('change'))
+  await waitFor(() => toasts.length === 1)
+  assert.deepEqual(toasts, ['Upload failed'])
+  assert.equal(app.document.querySelector('.c-chip'), null, 'no attachment chip is left behind')
+  assert.equal(app.document.querySelector('.c-chip-uploading, .c-chip.pending'), null)
+})
+
+test('a failed approval answer stays pending and is announced', async (t) => {
+  const app = createApp({ rpc: { '/api/$events/result': () => ({ __error: 'gone' }) } })
+  t.after(() => app.dom.window.close())
+  await openChatWithCard(app)
+  await waitFor(() => app.calls.some((c) => c.path.endsWith('/api/session/modelCatalog')))
+  await sleep(120)
+  const toasts = watchToasts(app)
+  app.window.__dshwm.dispatch(
+    'approval/request',
+    { toolName: 'terminal_send', reason: 'run the probe', callId: 'c1' },
+    { clientId: 'client-1', eventId: 'ap1', agentId: 's1' },
+  )
+  await waitFor(() => app.document.querySelector('.sheet'))
+  await sleep(80)
+  app.document.querySelector('.sheet-actions .btn-primary').click()
+  await waitFor(() => toasts.length === 1)
+  assert.deepEqual(toasts, ['Submit failed, please retry'])
+  // 条目留在待处理表：顶栏计数还在，点开能重答。
+  assert.equal(app.document.querySelector('.hd .pending').hidden, false)
+  assert.deepEqual(app.errors.filter((e) => !String(e).startsWith('[answer]')), [])
 })

@@ -248,6 +248,8 @@ export interface ChatState {
   s: SessionSummary | null
   /** Scrolling message column; created by the follow snapshot, before any message lands in it. */
   box: HTMLElement
+  /** Message history container inside the chat view (role=log, #41-4). */
+  log: HTMLElement
   events: JournalRecord[]
   /** Snapshot cursor: events past it are the live tail. */
   cursor: number

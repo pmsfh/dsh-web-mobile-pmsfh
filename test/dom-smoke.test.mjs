@@ -807,9 +807,12 @@ test('session rows expose an accessible name joining title and time', async (t) 
   const row = [...app.document.querySelectorAll('.srow')]
     .find((node) => node.querySelector('.t').textContent === 'Alpha')
   const label = row.getAttribute('aria-label') || ''
-  assert.ok(label.startsWith('Alpha,'))
+  assert.ok(label.startsWith('Alpha '))
   assert.ok(label.includes('ago'))
   assert.ok(label.includes('running'))
+  // #41-2：可见文本（标题 空格 时间一行）与 aria-label 逐字一致——空格文本
+  // 节点补在 .t 与 .m 之间，axe 的 label-content-name-mismatch 以此消除。
+  assert.equal(row.querySelector('.body').textContent, label)
   // 装饰字形不进读屏树。
   assert.equal(row.querySelector('.go').getAttribute('aria-hidden'), 'true')
   assert.equal(app.document.querySelector('.ws-chev').getAttribute('aria-hidden'), 'true')
@@ -3815,3 +3818,79 @@ test('the vendored markdown-it stays at the audited 14.3.3 build (sha256 pin)', 
     'vendor markdown-it.min.js changed — re-check upstream changelog and advisories, then update this pin',
   )
 })
+
+
+test('markdown links render underlined in both themes (#41-1)', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  emitSnapshot(app, [{ event: { seq: 1, type: 'assistant/message', time: Date.now(), data: {
+    turn: 1, step: 1, message: { content: [{ type: 'text', text: 'see [ok](https://example.com)' }] } } } }])
+  await waitFor(() => app.document.querySelector('.msg.assistant .md a'))
+  const a = app.document.querySelector('.msg.assistant .md a')
+  const style = [...app.document.querySelectorAll('style')].map((s) => s.textContent).join('\n')
+  assert.match(style, /\.md a \{[^}]*text-decoration: underline/, 'app.css keeps the underline (#41-1)')
+  assert.doesNotMatch(style, /prefers-color-scheme: dark[\s\S]{0,400}?\.md a \{[^}]*text-decoration:\s*none/, 'dark must not remove it')
+  const cs = app.window.getComputedStyle(a)
+  if (cs && cs.textDecorationLine) assert.equal(cs.textDecorationLine, 'underline', 'computed underline (jsdom)')
+})
+
+test('landmarks: banner, search, one main per view, chat log, composer region (#41-3/4)', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  const mains = () => [...app.document.querySelectorAll('[role]')]
+    .filter((n) => n.getAttribute('role').split(' ').includes('main'))
+  // 列表页：banner + search + .list 当 main
+  assert.equal(app.document.querySelector('.hd').getAttribute('role'), 'banner')
+  assert.equal(app.document.querySelector('.search-row').getAttribute('role'), 'search')
+  assert.equal(app.document.querySelector('.list').getAttribute('role'), 'main')
+  assert.equal(mains().length, 1, 'list view has exactly one main')
+  // 会话页：.chat 兼 main 与 log，composer 是 region
+  await openChat(app)
+  emitSnapshot(app, [])
+  await waitFor(() => app.document.querySelector('.chat'))
+  const box = app.document.querySelector('.chat')
+  assert.match(box.getAttribute('role'), /\bmain\b/, 'chat view keeps a main')
+  const log = app.document.querySelector('.chat-log')
+  assert.equal(log && log.getAttribute('role'), 'log', 'chat carries the log semantics (#41-4)')
+  assert.equal(log && log.getAttribute('aria-live'), 'off', 'slices do not announce (#41-4)')
+  assert.ok(box.contains(log), 'the log lives inside the main landmark')
+  assert.equal(mains().length, 1, 'chat view has exactly one main')
+  const composer = app.document.querySelector('.composer')
+  assert.equal(composer.getAttribute('role'), 'region')
+  assert.equal(composer.getAttribute('aria-label') !== '', true, 'composer is labelled')
+  // 回列表：main 仍在且不残留会话页的 log
+  app.window.history.replaceState(null, '', '#/')
+  app.window.dispatchEvent(new app.window.Event('hashchange'))
+  await waitFor(() => app.document.querySelector('.list'))
+  assert.equal(app.document.querySelector('.list').getAttribute('role'), 'main')
+})
+
+test('list rows keep a single-line flex layout with a pre-whitespace separator', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  const row = app.document.querySelector('.srow')
+  const body = row.querySelector('.body')
+  const sep = row.querySelector('.t-sep')
+  // 分隔是 white-space:pre 的空格 span：flex 容器不渲染纯空白文本节点，
+  // 空格必须自己占一个 item 才保得住可见宽度；textContent 关系不变。
+  assert.ok(sep, 'the space separator is a .t-sep element')
+  assert.equal(sep.textContent, ' ')
+  assert.equal(body.textContent, row.getAttribute('aria-label'))
+  // 样式表锚点（真实渲染的单行断言在 browser-smoke）：flex+baseline 单行
+  // 容器，.t 吃满剩余宽度（不再有 70% 上限魔数），.m 装不下先收缩。
+  assert.match(cssSource, /\.srow \.body \{[^}]*display: flex[^}]*align-items: baseline/, '.body is a baseline flex row')
+  assert.match(cssSource, /\.srow \.t \{[^}]*flex: 1[^}]*min-width: 0/, '.t fills the rest with ellipsis')
+  assert.match(cssSource, /\.srow \.m \{[^}]*flex: 0 1 auto[^}]*min-width: 0[^}]*text-overflow: ellipsis/, '.m shrinks with ellipsis')
+  assert.doesNotMatch(cssSource, /\.srow \.t \{[^}]*max-width/, 'no magic max-width on .t')
+  assert.match(cssSource, /\.srow \.t-sep \{[^}]*white-space: pre/, 'separator keeps its one-space width')
+})
+
+
+
+
+
+

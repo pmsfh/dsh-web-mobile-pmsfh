@@ -376,21 +376,32 @@ html, body {
 @media (prefers-reduced-motion: reduce) {
   .srow .dot.run { animation: none; }
 }
-.srow .body { flex: 1; min-width: 0; }
+.srow .body { display: flex; align-items: baseline; flex: 1; min-width: 0; }
 .srow .t {
+  flex: 1;
+  min-width: 0;
   font-size: calc(var(--font-base) * var(--font-scale));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .srow .m {
-  margin-top: 2px;
+  flex: 0 1 auto;
+  min-width: 0;
   font-size: calc(12px * var(--font-scale));
   color: var(--text3);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 分隔空格本身是个 item：white-space:pre 保住这一个空格的渲染宽度，
+   flex:none 让它不参与收缩（被吃掉就丢了「标题 时间」的可见分隔）。 */
+.srow .t-sep { flex: none; white-space: pre; }
+/* 标题与时间并排一行（#41-2）：.body 用 flex + baseline 对齐——.t 吃满
+   剩余宽度（超长时 ellipsis），.m 按内容宽、装不下时先收缩让路
+   （min-width:0 + ellipsis），窄视口长标题长 meta 也恒为单行不折；
+   .t 与 .m 之间的空格 span 让可见文本与 aria-label（「标题 时间」空格
+   分隔）逐字一致，axe 不再报 label-content-name-mismatch。 */
 /* 「⋯」是长按面板的可见入口，可点：用负 margin 抵消内边距，视觉位置不变，
    命中区撑到约 44px 高——字形本身不进读屏树，行带着 aria-haspopup 播报。 */
 .srow .go {
@@ -458,8 +469,20 @@ html, body {
   gap: 10px;
 }
 /* 长会话里卡片和消息不能被压缩：tcard 有 overflow:hidden，
-   默认 flex-shrink 会把它们压成只剩 1px 边框的横线（2026-11-18 真机）。 */
+   默认 flex-shrink 会把它们压成只剩 1px 边框的横线（2026-11-18 真机）。
+   防护跟着消息流走：.chat 里现在只剩 .chat-log 一个子级，压缩防护
+   作用于 .chat-log 与 .chat-log 的每个子级。 */
 .chat > * { flex: none; }
+.chat-log > * { flex: none; }
+/* 消息历史容器（#41-4 的 role=log）：视觉上接管 .chat 的纵向布局（gap 归它
+   管，.chat 里只剩这一个子级），滚动仍由 .chat 承担；flex:1 要排在
+   .chat > * 的 flex:none 之后才能生效（同特异性靠源序）。 */
+.chat-log {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+}
 .msg {
   padding: 9px 12px;
   border-radius: 14px;
@@ -620,7 +643,7 @@ html, body {
   white-space: nowrap;
 }
 .md th { background: var(--accent-weak); font-weight: 600; }
-.md a { color: var(--accent); text-decoration: none; overflow-wrap: anywhere; }
+.md a { color: var(--accent); text-decoration: underline; text-underline-offset: 0.15em; overflow-wrap: anywhere; }
 .md hr { margin: 10px 0; border: 0; border-top: 1px solid var(--border); }
 .md img { max-width: 100%; }
 

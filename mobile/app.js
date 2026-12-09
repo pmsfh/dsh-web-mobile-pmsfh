@@ -142,6 +142,7 @@
       stopFail: '停止失败，请重试',
       settings: '设置',
       more: '更多',
+      composer: '输入区',
       downloadFail: '下载失败',
       downloadStart: '开始下载',
       noFiles: '工作区没有可下载的文件',
@@ -308,6 +309,7 @@
       stopFail: 'Stop failed. Try again.',
       settings: 'Settings',
       more: 'More',
+      composer: 'Composer',
       downloadFail: 'Download failed',
       downloadStart: 'Download started',
       noFiles: 'No downloadable files in the workspace',
@@ -1059,11 +1061,11 @@
     chat.lastAnchor = t
     if (prev == null) return
     if (Time.localDay(prev) !== Time.localDay(t)) {
-      chat.box.appendChild(el('div', 'tsep', Time.fmtDay(t)))
+      chat.log.appendChild(el('div', 'tsep', Time.fmtDay(t)))
     } else if (t - prev > 1800000) {
       // Same-day gap: label with the clock time so consecutive rows never
       // repeat the same day word ("昨天 ×3" would read as a glitch).
-      chat.box.appendChild(el('div', 'tsep', Time.fmtHM(t)))
+      chat.log.appendChild(el('div', 'tsep', Time.fmtHM(t)))
     }
   }
 
@@ -1185,6 +1187,7 @@
   function renderHead(title, opts) {
     opts = opts || {}
     var hd = el('div', 'hd')
+    hd.setAttribute('role', 'banner')
     if (opts.back) {
       var back = el('button', 'back', '‹')
       back.setAttribute('aria-label', T.back)
@@ -1931,6 +1934,7 @@
     // 都不被打断；后台刷新整页重建后，焦点与选区也还原回来。搜索词是页
     // 面内临时态，不落盘：进会话再返回列表仍保留过滤，整页刷新后清空。
     var searchRow = el('div', 'search-row')
+    searchRow.setAttribute('role', 'search')
     var searchInput = el('input', 'search-input')
     searchInput.type = 'search'
     searchInput.placeholder = T.searchPlaceholder
@@ -1958,6 +1962,7 @@
       pendingSearchSel = null
     }
     var list = el('div', 'list')
+    list.setAttribute('role', 'main')
     fillList(list)
     app.appendChild(list)
     syncRunPulse()
@@ -2106,6 +2111,12 @@
               row.appendChild(el('span', 'dot' + (s.running ? ' run' : '')))
               var body = el('span', 'body')
               body.appendChild(el('div', 't', sessionTitle(s)))
+              // #41-2：标题与时间之间的分隔是 white-space:pre 的空格 span——
+              // flex 容器不渲染纯空白文本节点（不生成匿名 item），空格自己占
+              // 一个 item 才保得住可见宽度；textContent 不变，可见文本仍是
+              // 「标题 时间」，与空格分隔的 aria-label 逐字一致（axe 的
+              // mismatch 以此为准）。
+              body.appendChild(el('span', 't-sep', ' '))
               // meta 尾缀与「运行中」同款：置顶档在时间后追加，读屏的可访问
               // 名称随之逐段断开（标题、分隔、时间、运行中、置顶）。
               var meta = Time.relTime(s.updatedAt)
@@ -2116,9 +2127,10 @@
               var go = el('span', 'go', '⋯')
               go.setAttribute('aria-hidden', 'true')
               row.appendChild(go)
-              // S16: 可见文本里标题与时间是「Alpha刚刚」粘连的，读屏按可访问
-              // 名称播报：标题、分隔、时间（与运行中缀）逐段断开。
-              row.setAttribute('aria-label', sessionTitle(s) + (zh ? '，' : ', ') + meta)
+              // S16: 可见文本里标题与时间并排一行「Alpha 刚刚」（#41-2），读屏按
+              // 可访问名称播报；running/置顶缀仍在 aria-label 与可见文本的 meta
+              // 尾部同步出现。
+              row.setAttribute('aria-label', sessionTitle(s) + ' ' + meta)
               row.addEventListener('click', function () {
                 if (rowLp.wasFired()) return // long-press already acted
                 location.hash = '#/s/' + encodeURIComponent(s.sessionId)
@@ -2895,7 +2907,7 @@
     var node = el('div', 'msg assistant live')
     var body = el('div', 'md')
     node.appendChild(body)
-    chat.box.appendChild(node)
+    chat.log.appendChild(node)
     st = { node: node, body: body, texts: Object.create(null), reasoning: Object.create(null), reasonEl: null, raf: 0 }
     chat.steps[key] = st
     // S10: 首个助手字节落地——assistant/chunk 与 assistant/message 都
@@ -3042,7 +3054,7 @@
       head.setAttribute('aria-expanded', body.hidden ? 'false' : 'true')
     })
     node.appendChild(head); node.appendChild(body)
-    chat.box.appendChild(node)
+    chat.log.appendChild(node)
     c = { node: node, name: nm, sum: sum, st: stEl, body: body, args: '', tool: '' }
     chat.cards[callId] = c
     return c
@@ -3117,7 +3129,7 @@
           if (ts != null) anchorTime(ts)
           var ub = el('div', 'msg user', ut)
           if (ts != null) ub.appendChild(el('span', 'mt', Time.fmtHM(ts)))
-          chat.box.appendChild(ub)
+          chat.log.appendChild(ub)
           maybeScroll(chat.box)
         }
         break
@@ -3172,7 +3184,7 @@
         break
       }
       case 'compaction/summary': {
-        chat.box.appendChild(el('div', 'chatnote', T.compacted))
+        chat.log.appendChild(el('div', 'chatnote', T.compacted))
         break
       }
       case 'turn/start': {
@@ -3213,7 +3225,7 @@
   }
 
   function fullRenderChat() {
-    chat.box.textContent = ''
+    chat.log.textContent = ''
     chat.steps = Object.create(null)
     chat.cards = Object.create(null)
     chat.lastAnchor = null
@@ -3224,7 +3236,7 @@
     if (chat.hasMore) {
       var older = el('button', 'older', T.loadOlder)
       older.addEventListener('click', loadOlder)
-      chat.box.appendChild(older)
+      chat.log.appendChild(older)
       chat.olderBtn = older
     }
     for (var i = 0; i < chat.events.length; i++) {
@@ -3275,6 +3287,15 @@
     app.appendChild(hd)
     chat.modelBtn = hd.querySelector('.hd-model')
     chat.box = el('div', 'chat')
+    // 会话页主体当 main（#41-3）；消息历史另设内层 .chat-log 承担 log 语义
+    // （#41-4）——axe 不认同元素的多 role（"main log" 会整串失效），两个语义
+    // 必须分元素。显式 aria-live=off：分片到达时逐节点播报会碎，一次性播报按
+    // 裁定维持（README 已知限制）。
+    chat.box.setAttribute('role', 'main')
+    chat.log = el('div', 'chat-log')
+    chat.log.setAttribute('role', 'log')
+    chat.log.setAttribute('aria-live', 'off')
+    chat.box.appendChild(chat.log)
     chat.box.addEventListener('scroll', onChatScroll, { passive: true })
     app.appendChild(chat.box)
     chat.stick = true
@@ -3300,7 +3321,7 @@
     if (!chat.box.querySelector('.msg')) {
       // B2: centered via the .empty-note class (auto margins against the
       // flex-column .chat) instead of pinning near the top (~15%).
-      chat.box.appendChild(el('div', 'chatnote empty-note', T.chatEmpty))
+      chat.log.appendChild(el('div', 'chatnote empty-note', T.chatEmpty))
     }
     buildComposer(app, id)
     paintModelSeat()
@@ -3612,7 +3633,7 @@
         dots.appendChild(el('i'))
         thinkRow.appendChild(dots)
         thinkRow.appendChild(el('span', 'thinking-text', T.thinkingLive))
-        chat.box.appendChild(thinkRow)
+        chat.log.appendChild(thinkRow)
         chat.thinking = thinkRow
         maybeScroll(chat.box)
       }
@@ -3655,6 +3676,8 @@
 
   function buildComposer(/** @type {any} */ app, /** @type {any} */ sessionId) {
     var wrap = el('div', 'composer')
+    wrap.setAttribute('role', 'region')
+    wrap.setAttribute('aria-label', T.composer)
     var chip = el('div', 'queue-chip')
     chip.hidden = true
     wrap.appendChild(chip)

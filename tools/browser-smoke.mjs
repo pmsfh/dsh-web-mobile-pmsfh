@@ -55,13 +55,20 @@ const SESSIONS = [
   { sessionId: 's2', updatedAt: NOW - 60000, blank: false, running: false, projections: { values: { title: 'Beta' } } },
 ]
 const WORKSPACES = [{ workspaceId: 'w1', title: 'Workspace', path: '/w1', sessionIds: ['s1', 's2'] }]
+// 防折行最坏条件（#46 review）：320 视口 + 英文 meta（"an hour ago · running"）
+// + 长标题——最挤的组合下 .t 吃满剩余宽度、.m 收缩，行也恒为单行。
+const SESSIONS_WORST = [
+  { sessionId: 'w1', updatedAt: NOW - 3600000, blank: false, running: true, projections: { values: { title: 'A Very Long Session Title That Keeps Going' } } },
+  { sessionId: 'w2', updatedAt: NOW - 63000000, blank: false, running: false, projections: { values: { title: 'Another Rather Long Session Name Here Too' } } },
+]
+const WORKSPACES_WORST = [{ workspaceId: 'ww', title: 'Workspace', path: '/ww', sessionIds: ['w1', 'w2'] }]
 const SNAPSHOTS = {
   s1: [{
     event: {
       seq: 1,
       type: 'assistant/message',
       time: NOW - 30000,
-      data: { turn: 1, step: 1, message: { content: [{ type: 'text', text: 'prior answer' }] } },
+      data: { turn: 1, step: 1, message: { content: [{ type: 'text', text: 'prior answer: [ok](https://example.com)' }] } },
     },
   }],
 }
@@ -210,6 +217,15 @@ async function runCase(browser, base, { label, viewport, scheme, empty = false }
     await page.waitForSelector(empty ? '.empty' : '.srow', { timeout: 5000 })
     check(`${label} 首屏`, true, empty ? '空态' : '会话列表')
     check(`${label} 首屏无横向溢出`, (await overflow(page)) <= 1)
+    // #41-3：列表页的 landmark（banner/search/main）。
+    if (!empty) {
+      const lm = await page.evaluate(() => ({
+        hd: document.querySelector('.hd') && document.querySelector('.hd').getAttribute('role'),
+        search: document.querySelector('.search-row') && document.querySelector('.search-row').getAttribute('role'),
+        list: document.querySelector('.list') && document.querySelector('.list').getAttribute('role'),
+      }))
+      check(`${label} 列表地标`, lm.hd === 'banner' && lm.search === 'search' && lm.list === 'main', JSON.stringify(lm))
+    }
 
     if (HAS_ROW_ARIA && !empty) {
       const rowA11y = await page.evaluate(() => {
@@ -218,11 +234,26 @@ async function runCase(browser, base, { label, viewport, scheme, empty = false }
         const chev = document.querySelector('.ws-chev')
         return {
           label: row && row.getAttribute('aria-label'),
+          bodyText: row && row.querySelector('.body') && row.querySelector('.body').textContent,
           goHidden: !!(go && go.getAttribute('aria-hidden') === 'true'),
           chevHidden: !!(chev && chev.getAttribute('aria-hidden') === 'true'),
         }
       })
       check(`${label} 会话行可访问名称`, !!rowA11y.label, rowA11y.label || '')
+      // #41-2：空格分隔后可见文本与 aria-label 逐字一致（axe mismatch 的钉）。
+      check(`${label} 行名与可见文本一致`, rowA11y.label === rowA11y.bodyText, `${rowA11y.label || ''} vs ${rowA11y.bodyText || ''}`)
+      // 防折行（#46 review）：.body 是 flex + baseline 单行容器，.m 装不下时
+      // 收缩（ellipsis）而不是折到第二行——容器高度必须不超过最高的那个
+      // 单行 item（+2px 渲染余量）。口径自适应字体/行高，不写死像素。
+      const lineFit = await page.evaluate(() => [...document.querySelectorAll('.srow')].map((row) => {
+        const h = (sel) => {
+          const node = row.querySelector(sel)
+          return node ? node.getBoundingClientRect().height : 0
+        }
+        return { t: h('.t'), m: h('.m'), body: h('.body') }
+      }))
+      check(`${label} 行恒单行`, lineFit.length > 0 && lineFit.every((r) => r.body <= Math.max(r.t, r.m) + 2),
+        JSON.stringify(lineFit))
       check(`${label} 装饰字形不进读屏树`, rowA11y.goHidden && rowA11y.chevHidden)
       // 两个菜单入口的命中区：负内边距撑到约 44px 高（触控目标）；宽度由
       // 字形渲染决定（随平台字体浮动），用区间钉住而不是精确值。
@@ -290,6 +321,22 @@ async function runCase(browser, base, { label, viewport, scheme, empty = false }
     await page.waitForSelector('.msg.assistant', { timeout: 5000 })
     check(`${label} 会话`, true, 'assistant 快照已渲染')
     check(`${label} 会话无横向溢出`, (await overflow(page)) <= 1)
+    // #41-1/3/4：下划线（明暗各自跑一遍）、chat 的 main+log、composer region。
+    const mdProbe = await page.evaluate(() => {
+      const a = document.querySelector('.msg.assistant .md a')
+      const cs = a ? getComputedStyle(a) : null
+      const log = document.querySelector('.chat-log')
+      return {
+        deco: cs ? cs.textDecorationLine : null,
+        chatMain: document.querySelector('.chat') && document.querySelector('.chat').getAttribute('role'),
+        logRole: log && log.getAttribute('role'),
+        logLive: log && log.getAttribute('aria-live'),
+        composerRole: document.querySelector('.composer') && document.querySelector('.composer').getAttribute('role'),
+        composerLabel: document.querySelector('.composer') && document.querySelector('.composer').getAttribute('aria-label'),
+      }
+    })
+    check(`${label} markdown 链接下划线`, mdProbe.deco === 'underline', mdProbe.deco || '(no link)')
+    check(`${label} 会话地标与 log`, mdProbe.chatMain === 'main' && mdProbe.logRole === 'log' && mdProbe.logLive === 'off' && mdProbe.composerRole === 'region' && !!mdProbe.composerLabel, JSON.stringify(mdProbe))
 
     if (HAS_SVG_ICONS) {
       const attachIcon = await page.evaluate(() => {
@@ -423,6 +470,58 @@ async function runCase(browser, base, { label, viewport, scheme, empty = false }
   }
 }
 
+async function runNarrowCase(browser, base) {
+  // 防折行最坏条件（#46 review）：320/en/长标题/running——最挤的组合下
+  // 行也必须恒为单行，可见文本与 aria-label 的逐字一致不破坏。
+  const context = await browser.newContext({
+    viewport: { width: 320, height: 700 },
+    colorScheme: 'light',
+    deviceScaleFactor: 2,
+    locale: 'en-US',
+  })
+  const page = await context.newPage()
+  page.setDefaultTimeout(10000)
+  const errors = []
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text())
+  })
+  page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`))
+  try {
+    await page.addInitScript(installStubHost, {
+      sessions: SESSIONS_WORST,
+      workspaces: WORKSPACES_WORST,
+      snapshots: {},
+    })
+    await page.goto(base, { waitUntil: 'load' })
+    await page.waitForSelector('.srow', { timeout: 5000 })
+    const probe = await page.evaluate(() => {
+      const first = document.querySelector('.srow')
+      const rowFit = (row) => {
+        const h = (sel) => {
+          const node = row.querySelector(sel)
+          return node ? node.getBoundingClientRect().height : 0
+        }
+        return { t: h('.t'), m: h('.m'), body: h('.body') }
+      }
+      return {
+        meta: first.querySelector('.m').textContent,
+        label: first.getAttribute('aria-label'),
+        bodyText: first.querySelector('.body').textContent,
+        lineFit: [...document.querySelectorAll('.srow')].map(rowFit),
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+      }
+    })
+    check('320 en worst 最坏数据到位', probe.meta.includes('running'), probe.meta)
+    check('320 en worst 行恒单行', probe.lineFit.every((r) => r.body <= Math.max(r.t, r.m) + 2),
+      JSON.stringify(probe.lineFit))
+    check('320 en worst 行名一致', probe.label === probe.bodyText, `${probe.label || ''} vs ${probe.bodyText || ''}`)
+    check('320 en worst 无横向溢出', probe.overflow <= 1, String(probe.overflow))
+    check('320 en worst console', errors.length === 0, errors.join(' | '))
+  } finally {
+    await context.close()
+  }
+}
+
 async function runThinkingCase(browser, base) {
   if (!HAS_THINKING) {
     skip('390 light thinking', '当前源码还没有思考占位')
@@ -503,6 +602,7 @@ try {
   await runCase(browser, started.base, { label: '320 light', viewport: { width: 320, height: 700 }, scheme: 'light' })
   await runCase(browser, started.base, { label: '320 dark', viewport: { width: 320, height: 700 }, scheme: 'dark' })
   await runCase(browser, started.base, { label: '390 light empty', viewport: { width: 390, height: 844 }, scheme: 'light', empty: true })
+  await runNarrowCase(browser, started.base)
   await runThinkingCase(browser, started.base)
 } catch (error) {
   check('fatal', false, error && error.stack ? error.stack.split('\n')[0] : String(error))

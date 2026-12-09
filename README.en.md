@@ -324,6 +324,12 @@ plugin adapts (see Compatibility).
   on render-time whitelisting (validateLink) and escaping rather than a
   runtime policy. require-trusted-types-for stays off until the rendering
   chain ships trusted-types support
+- No one-shot screen reader announcement when a turn finishes: the message
+  area carries `role=log` but live announcements are explicitly off
+  (`aria-live=off`), so streaming slices do not interrupt the reader; the
+  reader will not say "done" on its own and the message area must be browsed
+  manually. The trigger semantics (final answer, empty turn, replayed
+  history, subagents) will be revisited after real screen reader testing
 - Single-user use is recommended: DSH itself does not separate accounts, so a
   shared deployment needs isolation in front
 

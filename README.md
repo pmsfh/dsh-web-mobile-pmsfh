@@ -213,6 +213,10 @@ dsh-web-mobile-pmsfh/
 - CSP 未启用 Trusted Types：聊天正文经 markdown-it 渲染后由 app.js 的
   innerHTML 赋值上屏，安全依赖渲染前白名单（validateLink）与转义，而非
   运行时策略；渲染链具备 trusted-types 适配前不开 require-trusted-types-for
+- 回合结束没有一次性的读屏播报：消息区带 `role=log` 但显式关闭了实时播报
+  （`aria-live=off`），流式分片不逐节点打断读屏；回合完成时读屏不会自动
+  报「已完成」，需要手动浏览消息区。触发口径（定稿、空回合、重放历史、
+  子代理）等真机读屏验证后再评估补播报
 - 建议单用户使用：DSH 本身没有多账号区分，多用户共用要自己在外面做隔离
 
 ## 更新

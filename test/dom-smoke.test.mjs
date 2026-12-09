@@ -3094,3 +3094,145 @@ test('timestamps, the session count and every remaining label read at 12px, not 
 })
 
 
+
+// ── 二轮 review 区 2（#38）：标题缓存、创建归属、孤儿清理、removed 清理 ──────────
+
+test('a refreshed list takes the title the server last reported', async (t) => {
+  let title = 'Old default title'
+  const app = createApp({ rpc: {
+    '/api/session/list': () => ({ items: [...SESSIONS, { sessionId: 's9', updatedAt: 999, blank: false, projections: { values: { title } } }] }),
+  } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 4)
+  const rowTitle = () => { const r = [...app.document.querySelectorAll('.srow')].find((x) => x.textContent.includes('title') || x.textContent.includes('Generated')); return r && r.querySelector('.t').textContent }
+  // 服务端 added 帧带着当时的标题
+  app.ws.emit('ev', { type: 'emit', event: 'api-session/added', args: [{ sessionId: 's9', projections: { values: { title: 'Old default title' } } }] })
+  await sleep(750)
+  assert.equal(rowTitle(), 'Old default title')
+  // 首条消息后服务端生成了新标题；activity 帧触发重拉，session.list 已返回新标题
+  title = 'Generated from first message'
+  app.ws.emit('ev', { type: 'emit', event: 'api-session/activity', args: [{ sessionId: 's9' }] })
+  await sleep(750)
+  assert.equal(rowTitle(), 'Generated from first message', 'the stale added-frame title no longer wins over the refreshed projection')
+})
+
+test('a session created here keeps its workspace grouping until the server projection takes over', async (t) => {
+  let created = null
+  const app = createApp({ rpc: {
+    '/api/session/list': () => ({ items: [...SESSIONS, ...(created ? [created] : [])] }),
+    '/api/session/create': () => { created = { sessionId: 's9', updatedAt: 999, blank: false, projections: { values: { title: 'ZZ New' } } }; return { sessionId: 's9' } },
+    '/api/commands/execute': () => ({}),
+  } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length >= 3)
+  const groupOf = (title) => {
+    const row = [...app.document.querySelectorAll('.srow')].find((r) => r.textContent.includes(title))
+    if (!row) return '(row not found)'
+    const g = row.closest('.ws-group')
+    return g ? g.querySelector('.ws-head').textContent.trim() : '(ungrouped)'
+  }
+  const back = async () => { app.window.history.replaceState(null, '', '#/'); app.window.dispatchEvent(new app.window.Event('hashchange')); await sleep(80) }
+  const stale = { type: 'upsert', workspace: { workspaceId: 'w1', title: 'W One', path: '/w1', sessionIds: ['s1', 's2', 's3', 's5'] } }
+  app.document.querySelector('.hd button[aria-label="New session"]').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('New session')).click()
+  await waitFor(() => app.document.querySelector('.sheet .cs-ws'))
+  app.document.querySelectorAll('.sheet .cs-ws')[0].click()
+  await waitFor(() => !app.document.querySelector('.cs-create').disabled)
+  app.document.querySelector('.cs-create').click()
+  await waitFor(() => app.document.location.hash === '#/s/s9')
+  // 服务端工作区投影尚未包含新会话：任何工作区帧都会重建 memberOf
+  app.ws.emit('ws', stale)
+  await back()
+  assert.equal(groupOf('ZZ New'), '›W One⋯', 'the local grouping survives a stale workspace frame')
+  // 投影接手后再回退，以服务端为准：登记已随接手移除
+  app.ws.emit('ws', { type: 'upsert', workspace: { ...stale.workspace, sessionIds: ['s1', 's2', 's3', 's5', 's9'] } })
+  app.ws.emit('ws', stale)
+  await sleep(750)
+  assert.match(groupOf('ZZ New'), /Ungrouped/, 'once the projection listed it, a later frame without it is the server speaking')
+})
+
+test('cancelling a pending-path create cleans up the orphan without an archive toast', async (t) => {
+  const app = createApp({ rpc: {
+    '/api/directoryPicker/list': () => DIR_LIST,
+    '/api/workspace/create': () => ({ workspace: { workspaceId: 'w9', path: '/home/ubuntu' } }),
+    '/api/session/create': () => ({ sessionId: 's9' }),
+    '/api/workspace/archiveSession': () => ({ archivedSessionIds: ['s9'] }),
+  } })
+  t.after(() => app.dom.window.close())
+  const real = app.window.fetch.bind(app.window)
+  let release
+  const gate = new Promise((r) => { release = r })
+  app.window.fetch = async (url, init) => {
+    if (String(url).endsWith('/api/commands/execute')) await gate
+    return real(url, init)
+  }
+  await openFolderPicker(app)
+  ;[...app.document.querySelectorAll('.sheet .cs-create')].find((b) => b.textContent.includes('Create workspace and session')).click()
+  await waitFor(() => app.document.querySelector('.cs-create').disabled)
+  await sleep(60)
+  app.document.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await waitFor(() => app.calls.some((c) => c.path.endsWith('/api/workspace/archiveSession')))
+  const toasts = watchToasts(app)
+  release()
+  await sleep(80)
+  assert.deepEqual(toasts, [], 'orphan cleanup is not a decision the user made: no "Archived" toast')
+  assert.equal(app.document.querySelector('.sheet'), null)
+})
+
+test('a removed frame clears the draft of that session', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app, 's2')
+  emitSnapshot(app, [], 's2')
+  await waitFor(() => app.document.querySelector('.c-input'))
+  const input = app.document.querySelector('.c-input')
+  input.value = 'draft text'
+  input.dispatchEvent(new app.window.Event('input', { bubbles: true }))
+  await sleep(30)
+  // 对照：没被删的会话草稿留着
+  await openChat(app, 's1')
+  emitSnapshot(app, [])
+  await waitFor(() => app.document.querySelector('.c-input'))
+  app.document.querySelector('.c-input').value = 'kept'
+  app.document.querySelector('.c-input').dispatchEvent(new app.window.Event('input', { bubbles: true }))
+  await sleep(30)
+  app.window.history.replaceState(null, '', '#/')
+  app.window.dispatchEvent(new app.window.Event('hashchange'))
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  app.ws.emit('ev', { type: 'emit', event: 'api-session/removed', args: ['s2'] })
+  await sleep(750)
+  await openChat(app, 's2')
+  emitSnapshot(app, [], 's2')
+  await waitFor(() => app.document.querySelector('.c-input'))
+  assert.equal(app.document.querySelector('.c-input').value, '', 'the removed session keeps no draft')
+  await openChat(app, 's1')
+  emitSnapshot(app, [])
+  await waitFor(() => app.document.querySelector('.c-input'))
+  assert.equal(app.document.querySelector('.c-input').value, 'kept', 'other drafts are untouched')
+})
+
+test('a removed frame for the open session returns to the list and says so', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  emitSnapshot(app, [])
+  await waitFor(() => app.document.querySelector('.c-input'))
+  const toasts = watchToasts(app)
+  app.ws.emit('ev', { type: 'emit', event: 'api-session/removed', args: ['s1'] })
+  await waitFor(() => app.document.location.hash === '#/')
+  await waitFor(() => app.document.querySelector('.srow'))
+  assert.equal(toasts.includes('Session was deleted'), true)
+  assert.equal(app.document.querySelector('.chat'), null)
+  assert.deepEqual(toasts, ['Session was deleted'])
+  // 其它会话被删：留在会话页，不提示
+  await openChat(app, 's2')
+  emitSnapshot(app, [], 's2')
+  await waitFor(() => app.document.querySelector('.c-input'))
+  app.ws.emit('ev', { type: 'emit', event: 'api-session/removed', args: ['s3'] })
+  await sleep(60)
+  assert.equal(app.document.location.hash, '#/s/s2')
+  assert.deepEqual(toasts, ['Session was deleted'])
+})

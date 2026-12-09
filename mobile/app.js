@@ -180,6 +180,7 @@
       archiveTitle: '归档会话？',
       archiveDesc: '归档后会话从列表移除，移动页暂无恢复入口。',
       archived: '已归档',
+      sessionRemoved: '会话已删除',
       archiveFail: '归档失败',
       pin: '置顶',
       unpin: '去顶',
@@ -345,6 +346,7 @@
       archiveTitle: 'Archive session?',
       archiveDesc: 'The session leaves the list once archived; there is no restore entry on mobile yet.',
       archived: 'Archived',
+      sessionRemoved: 'Session was deleted',
       archiveFail: 'Archive failed',
       pin: 'Pin to top',
       unpin: 'Unpin',
@@ -852,6 +854,12 @@
       var ids = ws.sessionIds || []
       for (var si = 0; si < ids.length; si++) state.memberOf[ids[si]] = ws.workspaceId
     }
+    // 本页刚建、服务端投影尚未包含的会话保留本地归属（#38-2）：出现在任一投影或
+    // 归档集里就算服务端接手了，登记随之移除；removed 帧命中时另行移除。
+    for (var sid in state.createdHere) {
+      if (state.archived[sid] || state.memberOf[sid]) delete state.createdHere[sid]
+      else state.memberOf[sid] = state.createdHere[sid]
+    }
   }
   /** @param {WorkspaceFollowFrame} v */
   function onWorkspaceFrame(v) {
@@ -905,10 +913,10 @@
     sessions: [],
     byId: Object.create(null),
     titles: Object.create(null),
-    cwds: Object.create(null),   // sessionId -> cwd, for sessions created this page-load
     archived: Object.create(null), // sessionId -> true (workspace.list baseline)
     workspaces: [],               // workspace.list items (workspaceId/path/title/sessionIds)
     memberOf: Object.create(null), // sessionId -> workspaceId (official grouping key)
+    createdHere: Object.create(null), // sessionId -> workspaceId：本页创建、服务端工作区投影尚未包含时的归属兜底（#38-2）
     collapsed: Object.create(null), // group key -> true (folded group)
     pinned: Object.create(null),  // sessionId -> true（本机置顶偏好，见 PIN_KEY）
     searchQuery: '',              // 列表搜索词（页面内临时态，不落盘）
@@ -1716,7 +1724,14 @@
       state.sessions = (v && v.items) || []
       state.byId = Object.create(null)
       for (var i = 0; i < state.sessions.length; i++) {
-        state.byId[state.sessions[i].sessionId] = state.sessions[i]
+        var s = state.sessions[i]
+        state.byId[s.sessionId] = s
+        // 服务端最近一次告知的标题也是真值（#38-1）：added 帧钉住的初始标题不能压住
+        // 首条消息后生成的标题。titles 自此是「服务端最近一次告知」的缓存，与
+        // 会话页 session/title 帧的写入互斥于视图，无竞态。
+        var pv = s.projections && s.projections.values
+        var pt = pv && pv.title
+        if (typeof pt === 'string' && pt) state.titles[s.sessionId] = pt
       }
       if (!state.wsReady) {
         // 基线没到，归档集合未知，先保持加载态；1.5 秒兜底按「全在未分组」出列表。
@@ -2103,7 +2118,8 @@
 
   // 归档的执行段：入口确认走上面的确认框；权限落定中途取消的空会话清理
   // 不再二次确认（用户刚取消一个面板，再弹确认是打断），直接执行。
-  function archiveSessionNow(/** @type {any} */ id) {
+  /** @param {any} id @param {{ silent?: boolean }} [opts] silent：孤儿清理不弹「已归档」（#38-3） */
+  function archiveSessionNow(/** @type {any} */ id, opts) {
     Rpc.rpc('workspace.archiveSession', { sessionId: id }).then(function (v) {
       var ids = (v && v.archivedSessionIds) || []
       state.archived = Object.create(null)
@@ -2111,7 +2127,8 @@
       // 与归档互斥：被归档的会话不再出现在列表里，置顶偏好不留陈旧项
       // （列表面板与会话页菜单两条入口都汇到这里，一处清理覆盖两侧）。
       pruneArchivedPins()
-      toast(T.archived)
+      // 用户主动归档才提示；创建取消时的孤儿清理不是他做的决定，不弹。
+      if (!(opts && opts.silent)) toast(T.archived)
       if (state.view === 'list') renderList()
       else if (state.view === 'chat' && chat && chat.id === id) {
         history.replaceState(null, '', '#/')
@@ -2342,7 +2359,7 @@
       cancelCleanup: function () {
         var sid = createdSid; createdSid = null
         var wid = createdWsId; createdWsId = null
-        if (sid) archiveSessionNow(sid)
+        if (sid) archiveSessionNow(sid, { silent: true })
         if (wid) Rpc.rpc('workspace.delete', { workspaceId: wid }).catch(function (/** @type {any} */ e2) { console.error('[ws rollback]', e2) })
       },
       // 落定失败留在面板（#34-2）：按钮变重试，提示行常驻说明（toast 会消失）。
@@ -2677,13 +2694,14 @@
       // 取消检查（#34 复审-1）：面板已关、会话刚落地——归档它防孤儿；本次
       // 刚建的工作区一并回滚（标记已在置位时由 cleanup 或这里取走，幂等）。
       if (hooks.isCancelled()) {
-        archiveSessionNow(sid)
+        archiveSessionNow(sid, { silent: true })
         hooks.cancelCleanup()
         if (hooks && hooks.onCreateFail) hooks.onCreateFail()
         return
       }
-      if (chosen.wsPath) state.cwds[sid] = chosen.wsPath // server sets cwd = workspace path
-      if (workspaceId) state.memberOf[sid] = workspaceId
+      // 本地乐观写入的归属（#38-2）：服务端工作区投影要到下一个 upsert 才包含新会话，
+      // 期间任何工作区帧都会重建 memberOf，记下映射让重建保留它。
+      if (workspaceId) { state.memberOf[sid] = workspaceId; state.createdHere[sid] = workspaceId }
       if (hooks && hooks.onCreated) hooks.onCreated(sid)
       // Land the permission BEFORE opening the chat, so the first message the
       // user types can never outrun the preset switch. 落定成功才关面板（#34-2）。
@@ -4558,6 +4576,9 @@
   var refreshTimer = null
   /** @param {boolean} [_force] ignored — kept for the historical `scheduleRefresh(true)` call sites */
   function scheduleRefresh(_force) {
+    // 600ms 去抖（#38-6 维持）：去抖窗口内到达的帧直接丢弃，不另排一次——若被丢的帧比
+    // 在途回包新（回包快照早于该帧），这次更新要等下一帧或手动刷新才生效。activity
+    // 帧密集时无感；低频事件（另一设备改名）可能迟一拍，换来的是不叠加在途请求。
     if (state.view !== 'list') return
     if (refreshTimer) return
     refreshTimer = setTimeout(function () { refreshTimer = null; loadList() }, 600)
@@ -4570,7 +4591,28 @@
     }
     scheduleRefresh()
   })
-  onMux('api-session/removed', scheduleRefresh)
+  // removed 的参数是 sessionId 字符串（宿主签名 'api-session/removed'(sessionId)）。
+  // 命中的会话清理本页缓存（#38-5）：标题、草稿、上传占位、附件与创建登记；collapsed
+  // 是 localStorage 偏好、量小，维持现状。
+  onMux('api-session/removed', function (args) {
+    var id = args && args[0]
+    if (typeof id === 'string' && id) {
+      delete state.titles[id]
+      delete state.drafts[id]
+      delete state.uploads[id]
+      delete state.attachments[id]
+      delete state.createdHere[id]
+      // 当前打开的会话被删（多半是另一设备）：follow 流只会走错误态、重试也会失败，
+      // 回列表并说明原因（#38-7）。
+      if (chat && chat.id === id && state.view === 'chat') {
+        history.replaceState(null, '', '#/')
+        route() // 回列表分支自己 loadList，不再排一次刷新
+        toast(T.sessionRemoved)
+        return
+      }
+    }
+    scheduleRefresh()
+  })
   onMux('api-session/activity', scheduleRefresh)
   onMux('api-session/status', scheduleRefresh)
 

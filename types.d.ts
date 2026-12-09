@@ -285,10 +285,12 @@ export interface AppState {
   /** Same rows keyed by sessionId. */
   byId: Record<string, SessionSummary>
   titles: Record<string, string>
-  cwds: Record<string, string>
   archived: Record<string, boolean>
   workspaces: Workspace[]
   memberOf: Record<string, string>
+  /** sessionId -> workspaceId for sessions created in this page-load whose workspace
+   *  projection has not arrived yet; rebuildMemberOf keeps their local grouping. */
+  createdHere: Record<string, string>
   collapsed: Record<string, boolean>
   /** Local pin preference: sessionId -> true (PIN_KEY, browser-only). */
   pinned: Record<string, boolean>

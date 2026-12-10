@@ -473,7 +473,13 @@ html, body {
    防护跟着消息流走：.chat 里现在只剩 .chat-log 一个子级，压缩防护
    作用于 .chat-log 与 .chat-log 的每个子级。 */
 .chat > * { flex: none; }
-.chat-log > * { flex: none; }
+/* #47-1 兜底：离屏消息跳过渲染（#47 基线实测 -21%~-31%）。contain-intrinsic-size
+   给浏览器一个占位估值，滚动条不因跳过渲染而抖动；真实内容渲染后按实际
+   高度覆盖。 */
+.chat-log > * { flex: none; content-visibility: auto; contain-intrinsic-size: auto 64px; }
+/* 首屏判定「内容是否不足一屏」期间（app.js 的 fillViewport 给日志挂 measure）
+   按真实尺寸渲染：占位估值会把短消息高估，量出来的高度不可信。判定完即摘除。 */
+.chat-log.measure > * { content-visibility: visible; }
 /* 消息历史容器（#41-4 的 role=log）：视觉上接管 .chat 的纵向布局（gap 归它
    管，.chat 里只剩这一个子级），滚动仍由 .chat 承担；flex:1 要排在
    .chat > * 的 flex:none 之后才能生效（同特异性靠源序）。 */

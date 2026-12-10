@@ -76,11 +76,31 @@ const SNAPSHOTS = {
 /** 在页面所有脚本之前安装桩 host。 */
 function installStubHost(config) {
   window.__stub = { sent: [], ws: null, sessions: config.sessions, workspaces: config.workspaces, snapshots: config.snapshots }
-  window.fetch = async (url) => {
+  window.fetch = async (url, init = {}) => {
     const u = String(url)
     let value = {}
     if (u.endsWith('/api/session/list')) value = { items: config.sessions }
     else if (u.endsWith('/api/models/catalog')) value = { groups: [] }
+    // #47: session.page 分页桩——config.pageAll 是全量 records、config.pageCursor
+    // 是快照切点；addInitScript 的 config 走 JSON 序列化，函数传不进页面，
+    // 切片逻辑在页面内按 beforeSeq 完成（每页 20 条，返回 beforeSeq 之前的一段）。
+    else if (u.endsWith('/api/session/page')) {
+      let beforeSeq = null
+      try {
+        const body = JSON.parse(init.body || '{}')
+        beforeSeq = body && body.payload && body.payload.args && body.payload.args.request && body.payload.args.request.beforeSeq
+      } catch (e) { /* 无 body 的调用按 null 处理 */ }
+      const all = config.pageAll || []
+      const end = Math.max(0, beforeSeq != null ? beforeSeq - 1 : (config.pageCursor || 0))
+      const start = Math.max(0, end - 20)
+      value = {
+        records: all.filter((r) => {
+          const seq = r && r.event && r.event.seq
+          return typeof seq === 'number' && seq > start && seq <= end
+        }),
+        hasMore: start > 0,
+      }
+    }
     return new Response(JSON.stringify({ result: { ok: true, value } }), {
       status: 200,
       headers: { 'content-type': 'application/json' },
@@ -117,12 +137,15 @@ function installStubHost(config) {
       if (frame.endpoint === 'session/follow') {
         const address = frame.payload && frame.payload.args && frame.payload.args.request && frame.payload.args.request.address
         const id = address && address.sessionId
-        const records = (config.snapshots && config.snapshots[id]) || []
+        const raw = (config.snapshots && config.snapshots[id]) || []
+        // #47: 快照可以是 records 数组（旧行为，hasMore=false）或带 hasMore/cursor 的对象。
+        const snap = Array.isArray(raw) ? { records: raw } : raw
+        const records = snap.records || []
         setTimeout(() => this.emit(frame.streamId, {
           type: 'snapshot',
           header: { running: false },
-          cursor: records.length,
-          hasMore: false,
+          cursor: typeof snap.cursor === 'number' ? snap.cursor : records.length,
+          hasMore: !!snap.hasMore,
           projections: { values: {} },
           records,
         }), 0)
@@ -470,6 +493,191 @@ async function runCase(browser, base, { label, viewport, scheme, empty = false }
   }
 }
 
+// #47: 长任务/paint 探针——在页面脚本之前装，收集 longtask 时长与 rAF 合帧计数。
+function installPerfProbe() {
+  window.__longtasks = []
+  try {
+    new PerformanceObserver(function (list) {
+      const entries = list.getEntries()
+      for (let i = 0; i < entries.length; i++) window.__longtasks.push(Math.round(entries[i].duration))
+    }).observe({ entryTypes: ['longtask'] })
+  } catch (e) { /* 不支持 longtask 的环境只退化为无长任务断言 */ }
+}
+
+function makeMessageRecord(seq) {
+  return {
+    event: {
+      seq,
+      type: 'assistant/message',
+      time: NOW - (1000 - (seq % 1000)) * 60000,
+      data: {
+        turn: seq,
+        step: 1,
+        message: { content: [{ type: 'text', text: 'answer **' + seq + '** with a [link](https://example.com/' + seq + ') and enough body text to make layout do real work on a phone screen.' }] },
+      },
+    },
+  }
+}
+
+// #47 冒烟：长会话首屏 / 翻页 / 流式突发的长任务上界（走 CI browser job）。
+// 探针在页面脚本之前安装，所以首屏量到的长任务含页面启动本身，上界给足余量。
+async function runPerfCase(browser, base) {
+  // 2000 条消息的长会话：与 issue 基线同构（纯 assistant 消息 + markdown）。
+  const bigRecords = []
+  for (let i = 1; i <= 2000; i++) bigRecords.push(makeMessageRecord(i))
+  // 380 条会话：快照给尾部 20 条，session.page 按请求的 beforeSeq 切更早的 20 条。
+  const pagerRecords = []
+  for (let i = 1; i <= 380; i++) pagerRecords.push(makeMessageRecord(i))
+  const pagerTail = pagerRecords.slice(360)
+  // 场景 4：尾部 200 条（seq 6001-6200）全是注入上下文（无可视消息），积压里
+  // 每 100 条一组稀疏问答——fillViewport 曾因 measure 被 foldBack 摘掉而提前
+  // 停住，积压不可达。
+  const sparseAll = []
+  for (let i = 5001; i <= 6200; i++) {
+    const injected = i >= 6001 || i % 100 >= 3
+    if (injected) {
+      sparseAll.push({ event: { seq: i, type: 'user/message', time: NOW - (6200 - i) * 1000, data: { source: { kind: 'plugin' }, content: [{ type: 'text', text: 'ctx ' + i }] } } })
+    } else if (i % 100 === 1) {
+      sparseAll.push({ event: { seq: i, type: 'user/message', time: NOW - (6200 - i) * 1000, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '稀疏问题 ' + i }] } } })
+    } else {
+      sparseAll.push({ event: { seq: i, type: 'assistant/message', time: NOW - (6200 - i) * 1000, data: { turn: Math.floor((i - 5001) / 100) + 1, step: 1, message: { content: [{ type: 'text', text: '稀疏回答 ' + i + ' 的说明内容，长度足够撑起真实高度。' }] } } } })
+    }
+  }
+  const sessions = SESSIONS.concat([
+    { sessionId: 'perf', updatedAt: NOW - 30000, blank: false, running: false, projections: { values: { title: 'Perf' } } },
+    { sessionId: 'sparse', updatedAt: NOW - 10000, blank: false, running: false, projections: { values: { title: 'Sparse session' } } },
+    { sessionId: 'pager', updatedAt: NOW - 20000, blank: false, running: false, projections: { values: { title: 'Pager' } } },
+  ])
+  const workspaces = [{ workspaceId: 'w1', title: 'Workspace', path: '/w1', sessionIds: ['s1', 's2', 'perf', 'pager'] }]
+
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    colorScheme: 'light',
+    deviceScaleFactor: 2,
+    locale: 'zh-CN',
+  })
+  const page = await context.newPage()
+  page.setDefaultTimeout(20000)
+  const errors = []
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text())
+  })
+  page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`))
+  try {
+    await page.addInitScript(installPerfProbe)
+    await page.addInitScript(installStubHost, {
+      sessions,
+      workspaces,
+      snapshots: {
+        s1: SNAPSHOTS.s1,
+        perf: { records: bigRecords, cursor: 2000, hasMore: false },
+        pager: { records: pagerTail, cursor: 380, hasMore: true },
+        sparse: { records: sparseAll, cursor: 6200, hasMore: false },
+      },
+      pageAll: pagerRecords.concat(sparseAll),
+      pageCursor: 380,
+    })
+    await page.goto(base, { waitUntil: 'load' })
+    await page.waitForSelector('.srow', { timeout: 5000 })
+
+    // 场景 1：2000 事件首屏——整树重建是 5.8s 长任务，窗口化后只折叠尾部 200 条。
+    await page.locator('.srow').filter({ hasText: 'Perf' }).click()
+    await page.waitForSelector('.msg.assistant', { timeout: 10000 })
+    await page.waitForTimeout(400)
+    const first = await page.evaluate(() => ({
+      msgs: document.querySelectorAll('.msg').length,
+      max: window.__longtasks.length ? Math.max.apply(null, window.__longtasks) : 0,
+      all: window.__longtasks.slice(),
+    }))
+    check('perf 2000 首屏只折叠尾部窗口', first.msgs === 200, `${first.msgs} msgs`)
+    check('perf 2000 首屏长任务 ≤ 800ms', first.max <= 800, `max ${first.max}ms of [${first.all.join(', ')}]`)
+    // 复核补的锚定断言：滚顶补批后，原窗口首条要贴近视口顶（CV 占位会让
+    // scrollHeight 差补偿漂移，foldBack/loadOlder 量测期间挂 measure 修）。
+    const anchored = await page.evaluate(() => {
+      const b = document.querySelector('.chat')
+      const before = [...document.querySelectorAll('.msg')]
+      const firstText = before[0] ? before[0].textContent : ''
+      b.scrollTop = 0
+      b.dispatchEvent(new Event('scroll'))
+      return new Promise((resolve) => setTimeout(() => {
+        const after = [...document.querySelectorAll('.msg')]
+        const idx = after.findIndex((m) => m.textContent === firstText)
+        const top = idx >= 0 ? after[idx].getBoundingClientRect().top : -1
+        resolve({ grew: after.length > before.length, idx, top: Math.round(top) })
+      }, 300))
+    })
+    check('perf 补批视口锚定', anchored.grew && anchored.idx >= 20 && anchored.top >= 0 && anchored.top <= 120, `idx ${anchored.idx} top ${anchored.top}px`)
+
+    // 场景 2：380 条会话翻页——每页 20 条前插，不再全量重放（基线 276ms）。
+    // 先经返回钮回列表再进另一个会话：场景 1 停在会话页，列表行不在文档里。
+    await page.click('.hd .back')
+    await page.waitForSelector('.srow', { timeout: 5000 })
+    await page.locator('.srow').filter({ hasText: 'Pager' }).click()
+    await page.waitForSelector('.older', { timeout: 5000 })
+    await page.evaluate(() => { window.__longtasks.length = 0 })
+    for (let i = 1; i <= 3; i++) {
+      await page.click('.older')
+      await page.waitForFunction((n) => document.querySelectorAll('.msg').length >= n, 20 + i * 20)
+    }
+    await page.waitForTimeout(200)
+    const paging = await page.evaluate(() => ({
+      msgs: document.querySelectorAll('.msg').length,
+      max: window.__longtasks.length ? Math.max.apply(null, window.__longtasks) : 0,
+      all: window.__longtasks.slice(),
+    }))
+    check('perf 380 翻页三页到位', paging.msgs >= 80, `${paging.msgs} msgs`)
+    check('perf 380 翻页长任务 ≤ 150ms', paging.max <= 150, `max ${paging.max}ms of [${paging.all.join(', ')}]`)
+
+    // 场景 3：2000 chunk 同步突发——rAF 合帧让 live 气泡只写一次 DOM，无长任务
+    // （二审发现：rAF/paints 计数被 scrollBottom 的逐帧 re-pin 淹没，测不到合帧；
+    // 改用 MutationObserver 数日志的 DOM 写入——合帧 ≈ 个位数，无合帧 ≈ 2000+）。
+    await page.evaluate(() => {
+      window.__longtasks.length = 0
+      window.__mut = 0
+      window.__mo = new MutationObserver((muts) => {
+        for (const m of muts) window.__mut += m.addedNodes.length + m.removedNodes.length + (m.type === 'characterData' ? 1 : 0)
+      })
+      window.__mo.observe(document.querySelector('.chat-log'), { childList: true, subtree: true, characterData: true })
+      for (let i = 0; i < 2000; i++) {
+        window.__dshwm.dispatch('session/event', {
+          sessionId: 'pager',
+          event: { seq: 5000 + i, type: 'assistant/chunk', time: Date.now(), data: { turn: 99, step: 1, chunk: { index: i, type: 'text-delta', text: '片段' + i + ' ' } } },
+        })
+      }
+      return new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 250)))
+    })
+    const burst = await page.evaluate(() => {
+      window.__mo.disconnect()
+      return {
+        mut: window.__mut,
+        max: window.__longtasks.length ? Math.max.apply(null, window.__longtasks) : 0,
+      }
+    })
+    check('perf 2000 chunk 突发合帧（DOM 写入 ≤ 40）', burst.mut <= 40, `${burst.mut} dom writes`)
+    check('perf 2000 chunk 突发无长任务', burst.max <= 100, `max ${burst.max}ms`)
+
+    // 场景 4：尾部 200 条全是注入上下文（无可视消息）——fillViewport 不得提前
+    // 停住。复核发现：fillViewport 外层挂的 measure 会被 foldBack 的 finally 摘掉，
+    // 第二轮 while 用 CV 占位高误判「已经可滚动」，积压不可达；measure 改为只摘
+    // 自己挂的层后，判定全程按真实尺寸，滚动条出现、稀疏消息折出。
+    await page.click('.hd .back')
+    await page.waitForSelector('.srow', { timeout: 5000 })
+    await page.locator('.srow').filter({ hasText: 'Sparse' }).click()
+    await page.waitForSelector('.msg', { timeout: 10000 })
+    await page.waitForTimeout(400)
+    const sparseState = await page.evaluate(() => {
+      const b = document.querySelector('.chat')
+      return { scrollH: b.scrollHeight, clientH: b.clientHeight, msgs: document.querySelectorAll('.msg').length }
+    })
+    check('perf 空尾窗补折出滚动条', sparseState.scrollH > sparseState.clientH, `scrollH ${sparseState.scrollH} vs clientH ${sparseState.clientH}`)
+    check('perf 空尾窗折出稀疏消息', sparseState.msgs >= 10, `${sparseState.msgs} msgs`)
+
+    check('perf console', errors.length === 0, errors.join(' | '))
+  } finally {
+    await context.close()
+  }
+}
+
 async function runNarrowCase(browser, base) {
   // 防折行最坏条件（#46 review）：320/en/长标题/running——最挤的组合下
   // 行也必须恒为单行，可见文本与 aria-label 的逐字一致不破坏。
@@ -604,6 +812,7 @@ try {
   await runCase(browser, started.base, { label: '390 light empty', viewport: { width: 390, height: 844 }, scheme: 'light', empty: true })
   await runNarrowCase(browser, started.base)
   await runThinkingCase(browser, started.base)
+  await runPerfCase(browser, started.base)
 } catch (error) {
   check('fatal', false, error && error.stack ? error.stack.split('\n')[0] : String(error))
 } finally {

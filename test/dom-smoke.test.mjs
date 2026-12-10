@@ -572,6 +572,345 @@ test('a failed "load older" toasts, restores the button and stays retryable', as
   assert.deepEqual(app.errors.filter((e) => !String(e).includes('[older]')), [])
 })
 
+// ── #47 渲染性能防线：尾部窗口 / 近顶补 fold / 翻页前插 / 重放守卫 ──────
+// 记录构造：seq 连续的 user/assistant 交替消息，时间戳每条 +1s——连续且同日，
+// 不触发时间分隔锚，.msg 计数才与事件数一一对应。
+function msgRecords(from, count) {
+  const out = []
+  for (let i = 0; i < count; i++) {
+    const seq = from + i
+    const ts = 1700000000000 + seq * 1000
+    if (seq % 2 === 1) {
+      out.push({ event: { seq, type: 'user/message', time: ts, data: { content: 'u' + seq, source: { kind: 'user' } } } })
+    } else {
+      out.push({ event: { seq, type: 'assistant/message', time: ts, data: { turn: Math.ceil(seq / 2), step: 1, message: { content: [{ type: 'text', text: 'a' + seq }] } } } })
+    }
+  }
+  return out
+}
+
+// 稀疏记录：visible(seq) 为真的 seq 渲染成可见消息，其余是注入上下文（折叠后不产生
+// 节点）——摆出「尾部窗口事件不少、可见内容很少」的会话。时间戳同样连续且同日。
+function sparseRecords(count, visible) {
+  const out = []
+  for (let seq = 1; seq <= count; seq++) {
+    const human = visible(seq)
+    out.push({
+      event: {
+        seq, type: 'user/message', time: 1700000000000 + seq * 1000,
+        data: { content: (human ? 'u' : 'injected context ') + seq, source: { kind: human ? 'user' : 'plugin' } },
+      },
+    })
+  }
+  return out
+}
+
+// jsdom 没有布局：滚动数值挂在 HTMLElement 原型桩上、只对 .chat 生效（每个用例各建
+// 一个 window，互不串）。.chat 要到快照到达才建出来，而首屏渲染那一刻就要读到数值，
+// 所以不挂在实例上——发快照之前先装。scrollHeight 按 .msg 计数 ×50 估算，older 按钮、
+// 空态行、时间锚不算，补偿断言才稳定；scrollTop 的写入与真实浏览器一样夹在
+// [0, scrollHeight - clientHeight]，不足一屏时写什么都是 0。
+function stubScrollBox(app, clientHeight = 800) {
+  const proto = app.window.HTMLElement.prototype
+  const isChat = (node) => node.classList && node.classList.contains('chat')
+  const state = { top: 0 }
+  Object.defineProperty(proto, 'clientHeight', { configurable: true, get() { return isChat(this) ? clientHeight : 0 } })
+  Object.defineProperty(proto, 'scrollHeight', {
+    configurable: true,
+    get() { return isChat(this) ? app.document.querySelectorAll('.chat-log .msg').length * 50 : 0 },
+  })
+  Object.defineProperty(proto, 'scrollTop', {
+    configurable: true,
+    get() { return isChat(this) ? state.top : 0 },
+    set(v) {
+      if (isChat(this)) state.top = Math.max(0, Math.min(v, this.scrollHeight - clientHeight))
+    },
+  })
+  return state
+}
+
+const scrollEvt = (app) => new app.window.Event('scroll')
+
+test('a long history folds only the tail window on first paint', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  // 内容超过一屏（200 条 ×50 > 800）：首屏到此为止，余下的积压等滚动。
+  stubScrollBox(app)
+  // 600 条事件（300 对问答）：窗口 200 → 只折叠尾部 200 条，全量重放会是 600 条。
+  emitSnapshot(app, msgRecords(1, 600), 's1', 600)
+  await waitFor(() => app.document.querySelectorAll('.msg').length === 200)
+  assert.equal(app.document.querySelectorAll('.msg').length, 200, 'the tail window is all that folds')
+  assert.ok(app.document.querySelector('.msg').textContent.includes('u401'), 'the window opens at a message boundary, not mid-turn')
+  const msgs = [...app.document.querySelectorAll('.msg')]
+  assert.ok(msgs[msgs.length - 1].textContent.includes('a600'), 'the newest message is intact at the tail')
+  assert.equal(app.document.querySelector('.older'), null, 'the button waits for the backlog to clear even when hasMore')
+  assert.deepEqual(app.errors, [])
+})
+
+test('a tail window shorter than the screen keeps folding until the history scrolls', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  // 700 条事件、每条可见消息 50px、视口 800px：尾部窗口（501–700）只折出 4 条消息
+  // （200px），不足一屏；积压里每补一批（100 条）多出 4 条（200px）。第 3 批后正好
+  // 一屏，仍没有滚动条；第 4 批才出现——补到那里为止，最后一批积压留给滚动。
+  const state = stubScrollBox(app)
+  app.ws.emit('sf-s1', {
+    type: 'snapshot', header: { running: false }, cursor: 700, hasMore: true,
+    projections: { values: {} },
+    records: sparseRecords(700, (seq) => seq % (seq > 500 ? 50 : 25) === 0),
+  })
+  await waitFor(() => app.document.querySelectorAll('.msg').length === 20)
+  const msgs = [...app.document.querySelectorAll('.msg')]
+  assert.equal(msgs.length, 20, 'folding goes on while the content is no taller than the screen, then stops')
+  assert.ok(msgs[0].textContent.includes('u125'), 'the folded batches land on top in order')
+  assert.ok(msgs[msgs.length - 1].textContent.includes('u700'), 'the tail stays intact at the bottom')
+  assert.equal(app.document.querySelector('.older'), null, 'the remaining backlog still waits for scrolling')
+  assert.equal(state.top, 20 * 50 - 800, 'the view stays pinned to the bottom while older history lands above')
+  assert.deepEqual(app.errors, [])
+})
+
+test('a backlog with nothing visible is folded to the end on first paint so older pages stay reachable', async (t) => {
+  const app = createApp({ rpc: { '/api/session/page': () => ({ records: msgRecords(1, 4), hasMore: false }) } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  // 300 条全是注入上下文：怎么补都不会出现滚动条，积压只能补完。补完之后
+  // 「加载更早」接管——屏上是空态行，而会话里其实有更早的消息。
+  stubScrollBox(app)
+  app.ws.emit('sf-s1', {
+    type: 'snapshot', header: { running: false }, cursor: 300, hasMore: true,
+    projections: { values: {} },
+    records: sparseRecords(300, () => false),
+  })
+  await waitFor(() => app.document.querySelector('.older'))
+  assert.equal(app.document.querySelectorAll('.msg').length, 0)
+  assert.ok(app.document.querySelector('.chat-log .empty-note'), 'nothing visible is folded, so the empty note stays')
+  assert.equal(app.document.querySelector('.chat-log').firstElementChild, app.document.querySelector('.older'), 'the button sits on top of the log')
+  app.document.querySelector('.older').click()
+  await waitFor(() => app.document.querySelectorAll('.msg').length === 4)
+  assert.equal(app.document.querySelector('.empty-note'), null, 'the empty note leaves once a visible message is folded in')
+  assert.equal(app.document.querySelector('.older'), null, 'hasMore=false removes the button')
+  assert.deepEqual(app.errors, [])
+})
+
+test('scrolling near the top folds a backlog batch and keeps the viewport anchored', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  // 400 条 user 消息：首屏 200 条，200 条积压；hasMore:true 但积压未清 → 无按钮。
+  // 桩要在快照之前装好：200 条 ×50 超过一屏，首屏才停在窗口上。
+  const state = stubScrollBox(app)
+  app.ws.emit('sf-s1', {
+    type: 'snapshot', header: { running: false }, cursor: 400, hasMore: true,
+    projections: { values: {} },
+    records: msgRecords(1, 400),
+  })
+  await waitFor(() => app.document.querySelectorAll('.msg').length === 200)
+  assert.equal(app.document.querySelector('.older'), null, 'the backlog owns the top edge first')
+  await sleep(200) // scrollBottom 的程序滚动窗口过期后再触发手势
+  state.top = 300
+  app.document.querySelector('.chat').dispatchEvent(scrollEvt(app))
+  await waitFor(() => app.document.querySelectorAll('.msg').length === 300)
+  assert.equal(state.top, 300 + 100 * 50, 'scrollTop compensates for the folded batch')
+  // 视口锚定：补 fold 之前的首条（u201，窗口起点）在补完后仍紧贴折叠点下方。
+  const msgs1 = [...app.document.querySelectorAll('.msg')]
+  assert.ok(msgs1[100].textContent.includes('u201'), 'the old first message stays right below the fold point')
+  await sleep(220) // 第一批补偿也走程序滚动，等它的忽略窗口过期
+  state.top = 200
+  app.document.querySelector('.chat').dispatchEvent(scrollEvt(app))
+  await waitFor(() => app.document.querySelectorAll('.msg').length === 400)
+  assert.equal(state.top, 200 + 100 * 50, 'the second batch compensates the same way')
+  assert.equal(app.document.querySelectorAll('.tsep').length, 0, 'continuous timestamps never drop anchors mid-batch')
+  // 积压清完（foldStart=0）且 hasMore → 按钮从这里开始接管。
+  await waitFor(() => app.document.querySelector('.older'))
+  assert.deepEqual(app.errors, [])
+})
+
+test('loading older prepends the fetched page without rebuilding the tree', async (t) => {
+  const bodies = []
+  const app = createApp({
+    rpc: {
+      '/api/session/page': (body) => {
+        bodies.push(body)
+        return { records: msgRecords(9, 6), hasMore: false }
+      },
+    },
+  })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  app.ws.emit('sf-s1', {
+    type: 'snapshot', header: { running: false }, cursor: 24, hasMore: true,
+    projections: { values: {} },
+    records: msgRecords(15, 10),
+  })
+  await waitFor(() => app.document.querySelector('.older'))
+  const before = [...app.document.querySelectorAll('.msg')]
+  assert.equal(before.length, 10)
+  app.document.querySelector('.older').click()
+  await waitFor(() => app.document.querySelectorAll('.msg').length === 16)
+  const after = [...app.document.querySelectorAll('.msg')]
+  for (let i = 0; i < before.length; i++) {
+    assert.ok(after[i + 6].isSameNode(before[i]), 'existing nodes keep their identity — no replay')
+  }
+  assert.ok(after[0].textContent.includes('u9'), 'the fetched page lands on top in order')
+  assert.ok(after[5].textContent.includes('a14'))
+  assert.ok(after[6].textContent.includes('u15'), 'the boundary stays in sequence')
+  assert.equal(app.document.querySelector('.older'), null, 'hasMore=false removes the button')
+  const args = bodies[0].payload.args.request
+  assert.equal(args.beforeSeq, 15, 'pagination anchors at the window base')
+  assert.equal(args.maxMessages, 20)
+  assert.deepEqual(app.errors.filter((e) => !String(e).includes('[older]')), [])
+})
+
+test('loading older under an empty note keeps the prepend working and drops the note', async (t) => {
+  const T0 = 1700000000000
+  const injected = (seq) => ({ event: { seq, type: 'user/message', time: T0, data: { source: { kind: 'plugin' }, content: 'injected context' } } })
+  const app = createApp({ rpc: { '/api/session/page': () => ({ records: msgRecords(1, 4), hasMore: false }) } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  // 窗口里全是不可见的注入上下文：空态行在屏，「加载更早」是日志的首个节点。
+  // 空态行因此成了前插锚点——取回的页里有可见消息时，锚点必须先让位。
+  app.ws.emit('sf-s1', {
+    type: 'snapshot', header: { running: false }, cursor: 3, hasMore: true,
+    projections: { values: {} },
+    records: [injected(1), injected(2), injected(3)],
+  })
+  await waitFor(() => app.document.querySelector('.older'))
+  assert.ok(app.document.querySelector('.chat-log .empty-note'), 'a window without visible messages shows the empty note')
+  app.document.querySelector('.older').click()
+  await waitFor(() => app.document.querySelectorAll('.msg').length === 4)
+  assert.equal(app.document.querySelector('.empty-note'), null, 'the empty note leaves once a visible message is folded in')
+  const msgs = [...app.document.querySelectorAll('.msg')]
+  assert.ok(msgs[0].textContent.includes('u1'), 'the fetched page still lands on top')
+  assert.ok(msgs[3].textContent.includes('a4'), 'the page keeps its order')
+  assert.equal(msgs[0].previousElementSibling, null, 'nothing stale is left above the fetched page')
+  assert.equal(app.document.querySelector('.older'), null, 'hasMore=false removes the button')
+  assert.deepEqual(app.errors, [])
+})
+
+test('replaying older history never touches the live tail state', async (t) => {
+  const T0 = 1700000000000
+  const older = [
+    { event: { seq: 2, type: 'session/title', time: T0, data: { title: 'outdated title' } } },
+    { event: { seq: 3, type: 'user/message', time: T0, data: { content: 'q1', source: { kind: 'user' } } } },
+    { event: { seq: 4, type: 'assistant/message', time: T0, data: { turn: 1, step: 1, message: { content: [{ type: 'text', text: 'old reply' }] } } } },
+    { event: { seq: 5, type: 'turn/end', time: T0, data: {} } },
+    { event: { seq: 6, type: 'user/message', time: T0, data: { content: 'q2', source: { kind: 'user' } } } },
+    { event: { seq: 7, type: 'assistant/message', time: T0, data: { turn: 2, step: 1, message: { content: [{ type: 'text', text: 'old reply 2' }] } } } },
+    { event: { seq: 8, type: 'turn/end', time: T0, data: {} } },
+  ]
+  const app = createApp({ rpc: { '/api/session/page': () => ({ records: older, hasMore: false }) } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  // 尾部只有 turn/start：running 会话等首个助手字节，占位在屏。
+  app.ws.emit('sf-s1', {
+    type: 'snapshot', header: { running: true }, cursor: 20, hasMore: true,
+    projections: { values: {} },
+    records: [{ event: { seq: 20, type: 'turn/start', time: T0, data: {} } }],
+  })
+  await waitFor(() => app.document.querySelector('.thinking'))
+  const sendLabel = () => app.document.querySelector('.c-send').getAttribute('aria-label')
+  assert.equal(sendLabel(), 'Stop')
+  app.document.querySelector('.older').click()
+  await waitFor(() => app.document.querySelectorAll('.msg').length >= 3)
+  assert.ok(app.document.querySelector('.thinking'), 'the placeholder survives the replay')
+  assert.equal(sendLabel(), 'Stop', 'the composer stays in the running state')
+  assert.equal(app.document.querySelector('.hd h1').textContent, 'Alpha', 'stale titles do not overwrite')
+  assert.equal(app.document.querySelectorAll('.msg.live').length, 0, 'replayed bubbles are upgraded to final renders')
+  assert.deepEqual(app.errors.filter((e) => !String(e).includes('[older]')), [])
+})
+
+test('folding a short tail on first paint never touches the live tail state', async (t) => {
+  const T0 = 1700000000000
+  const at = (seq, type, data) => ({ event: { seq, type, time: T0 + seq * 1000, data } })
+  const injected = (seq) => at(seq, 'user/message', { content: 'injected context ' + seq, source: { kind: 'plugin' } })
+  // 1200 条：尾部窗口（1001–1200）几乎全是注入上下文，末尾是当前回合的 turn/start；
+  // 积压每 100 条的开头是一组旧回合（过期标题、提问、回答、回合结束）。
+  const records = []
+  for (let seq = 1; seq <= 1000; seq++) {
+    const m = (seq - 1) % 100
+    if (m === 0) records.push(at(seq, 'session/title', { title: 'outdated title' }))
+    else if (m === 1) records.push(at(seq, 'user/message', { content: 'q' + seq, source: { kind: 'user' } }))
+    else if (m === 2) records.push(at(seq, 'assistant/message', { turn: seq, step: 1, message: { content: [{ type: 'text', text: 'a' + seq }] } }))
+    else if (m === 3) records.push(at(seq, 'turn/end', {}))
+    else records.push(injected(seq))
+  }
+  for (let seq = 1001; seq < 1200; seq++) records.push(injected(seq))
+  records.push(at(1200, 'turn/start', {}))
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  const state = stubScrollBox(app)
+  app.ws.emit('sf-s1', {
+    type: 'snapshot', header: { running: true }, cursor: 1200, hasMore: false,
+    projections: { values: {} },
+    records,
+  })
+  // 尾部只折出占位行，不足一屏：首屏连补 9 批（18 条消息，900px 超过视口），剩一批积压。
+  await waitFor(() => app.document.querySelectorAll('.msg').length === 18)
+  const liveIntact = () => {
+    assert.equal(app.document.querySelector('.c-send').getAttribute('aria-label'), 'Stop', 'the composer stays in the running state')
+    assert.ok(app.document.querySelector('.thinking'), 'the placeholder for the current turn survives')
+    assert.equal(app.document.querySelector('.hd h1').textContent, 'Alpha', 'stale titles do not overwrite')
+    assert.equal(app.document.querySelectorAll('.msg.live').length, 0, 'replayed bubbles are upgraded to final renders')
+  }
+  liveIntact()
+  // 滚动触发的补 fold 走的是同一条守卫。
+  await sleep(220)
+  state.top = 100
+  app.document.querySelector('.chat').dispatchEvent(scrollEvt(app))
+  await waitFor(() => app.document.querySelectorAll('.msg').length === 20)
+  liveIntact()
+  assert.deepEqual(app.errors, [])
+})
+
+test('font-size changes keep a bottom-stuck view pinned and never drag history back', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  emitSnapshot(app, msgRecords(1, 4), 's1', 4)
+  await waitFor(() => app.document.querySelectorAll('.msg').length === 4)
+  const box = app.document.querySelector('.chat')
+  // 固定布局桩：scrollHeight 恒 10000 → 粘底即 scrollTop 被写到 10000。
+  Object.defineProperty(box, 'clientHeight', { configurable: true, get: () => 800 })
+  Object.defineProperty(box, 'scrollHeight', { configurable: true, get: () => 10000 })
+  const state = { top: 0 }
+  Object.defineProperty(box, 'scrollTop', {
+    configurable: true,
+    get: () => state.top,
+    set: (v) => { state.top = v },
+  })
+  state.top = 9200
+  app.document.querySelector('.chat').dispatchEvent(scrollEvt(app))
+  await sleep(220) // scrollBottom 的程序滚动窗口过期
+  app.document.querySelector('.hd button[aria-label="More"]').click()
+  await waitFor(() => app.document.querySelector('.sheet .si-row'))
+  app.document.querySelector('.sheet .si-row').click()
+  await waitFor(() => app.document.querySelectorAll('.sheet .fs-opt').length === 5)
+  app.document.querySelector('.sheet .fs-opt[data-scale="1.125"]').click()
+  assert.equal(state.top, 10000, 'a pinned view re-pins to the bottom after the change')
+  // 正在翻历史（不在底部）时切档：视口不被强行拉回。先等切 1.125 档的
+  // 忽略窗口与再钉 rAF 都走完，再把视口摆到历史位置触发手势——顺序不能
+  // 反：rAF 的再钉发生在手势翻转 stick 之前，会覆盖提前摆好的 scrollTop。
+  await sleep(220)
+  state.top = 2000
+  app.document.querySelector('.chat').dispatchEvent(scrollEvt(app))
+  app.document.querySelector('.sheet .fs-opt[data-scale="1"]').click()
+  assert.equal(state.top, 2000, 'an unpinned view is left alone')
+  assert.deepEqual(app.errors, [])
+})
+
+
 test('a timed-out send is announced once and the text goes back in the composer', async (t) => {
   const app = createApp({ rpcHang: ['/api/session/prompt'], longTimerMs: 20 })
   t.after(() => app.dom.window.close())
@@ -3894,3 +4233,139 @@ test('list rows keep a single-line flex layout with a pre-whitespace separator',
 
 
 
+
+test('a running session with assistant output in the snapshot shows no thinking placeholder', async (t) => {
+  const T0 = 1700000000000
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  // 复核发现：重放清零 sawAssistantThisTurn 且 stepBubble 跳过置位，running
+  // 会话重进时快照里已有的助手输出仍补了「思考中」占位——重放结束后应从
+  // 尾部事件推导「当前回合已有助手输出」。
+  app.ws.emit('sf-s1', {
+    type: 'snapshot', header: { running: true }, cursor: 2, hasMore: false,
+    projections: { values: {} },
+    records: [
+      { event: { seq: 1, type: 'user/message', time: T0, data: { content: 'q', source: { kind: 'user' } } } },
+      { event: { seq: 2, type: 'assistant/message', time: T0, data: { turn: 1, step: 1, message: { content: [{ type: 'text', text: 'a1' }] } } } },
+    ],
+  })
+  await waitFor(() => app.document.querySelectorAll('.msg').length === 2)
+  assert.equal(app.document.querySelector('.thinking'), null, 'assistant output after the last user turn suppresses the placeholder')
+  assert.deepEqual(app.errors, [])
+})
+
+test('a fetched page that starts with an assistant message still drops the empty note', async (t) => {
+  const T0 = 1700000000000
+  const injected = (seq) => ({ event: { seq, type: 'user/message', time: T0, data: { source: { kind: 'plugin' }, content: [{ type: 'text', text: 'ctx ' + seq }] } } })
+  const pageRecords = [
+    { event: { seq: 3, type: 'assistant/message', time: T0, data: { turn: 1, step: 1, message: { content: [{ type: 'text', text: 'a1' }] } } } },
+    { event: { seq: 4, type: 'assistant/message', time: T0, data: { turn: 1, step: 2, message: { content: [{ type: 'text', text: 'a2' }] } } } },
+  ]
+  const app = createApp({ rpc: { '/api/session/page': () => ({ records: pageRecords, hasMore: false }) } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  app.ws.emit('sf-s1', {
+    type: 'snapshot', header: { running: false }, cursor: 2, hasMore: true,
+    projections: { values: {} },
+    records: [injected(1), injected(2)],
+  })
+  await waitFor(() => app.document.querySelector('.older'))
+  assert.ok(app.document.querySelector('.empty-note'), 'the empty note is on screen before paging')
+  app.document.querySelector('.older').click()
+  await waitFor(() => app.document.querySelectorAll('.msg').length === 2)
+  // 复核发现：空态行只在 user/message 分支摘除，页首是 assistant 时空态行留在消息下面
+  assert.equal(app.document.querySelector('.empty-note'), null, 'the empty note drops even when the page starts with an assistant message')
+  const msgs = [...app.document.querySelectorAll('.msg')]
+  assert.ok(msgs[0].textContent.includes('a1') && msgs[1].textContent.includes('a2'), 'the page keeps its order')
+  assert.deepEqual(app.errors, [])
+})
+
+test('a single step longer than twice the fold window folds in whole', async (t) => {
+  const T0 = 1700000000000
+  const CHUNKS = 1000
+  const records = [{ event: { seq: 1, type: 'user/message', time: T0, data: { content: 'q', source: { kind: 'user' } } } }]
+  for (let i = 0; i < CHUNKS; i++) records.push({ event: { seq: 2 + i, type: 'assistant/chunk', time: T0, data: { turn: 1, step: 1, chunk: { index: i, type: 'text-delta', text: 'x'.repeat(100) } } } })
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  // 固定布局桩装在原型上（快照处理前就位；.chat 元素要等 snapshot 回调才挂载）：
+  // .chat 的 scrollHeight 恒 10000 > clientHeight，fillViewport 的 while 不满足、
+  // 不补积压——断言的是「首屏整段折入」。上限若回归（截断在分片中间），首屏
+  // 只剩尾部分片，这里挂红；实例桩在 jsdom 里拿不到未挂载的元素，测不到首屏。
+  const proto = app.dom.window.HTMLDivElement.prototype
+  Object.defineProperty(proto, 'scrollHeight', {
+    configurable: true,
+    get: function () { return this.classList && this.classList.contains('chat') ? 10000 : 0 },
+  })
+  t.after(() => { delete proto.scrollHeight })
+  app.ws.emit('sf-s1', {
+    type: 'snapshot', header: { running: false }, cursor: records.length, hasMore: false,
+    projections: { values: {} },
+    records,
+  })
+  // 复核发现：窗口起点回退曾设 FOLD_WINDOW 上限，超窗 step 从中间截断只显示
+  // 尾部——回退到 step 首条后整段折入，全文一次渲染。
+  await waitFor(() => {
+    const body = app.document.querySelector('.msg.assistant .md')
+    return body && body.textContent.length >= CHUNKS * 100
+  })
+  const body = app.document.querySelector('.msg.assistant .md')
+  // markdown-it 输出尾部带换行，允许 ±2 的渲染差异；丢分片会是数量级缺失
+  assert.ok(Math.abs(body.textContent.length - CHUNKS * 100) <= 2, 'no chunks are lost mid-step: ' + body.textContent.length)
+  // 首屏 user 消息在窗口外（窗口起点回退到 step 首条 seq 2），固定桩不补积压：
+  // 这里钉住的就是「首屏」形态——assistant 一条整段折入，上限回归时会截断挂红
+  assert.equal(app.document.querySelectorAll('.msg').length, 1, 'the whole step renders as one message on first paint')
+  assert.deepEqual(app.errors, [])
+})
+
+test('running sessions suppress the placeholder for packed chunkrow history too', async (t) => {
+  const T0 = 1700000000000
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  // 二审发现：打包历史输出 chunkrow 同样走 stepBubble，推导漏了它会在
+  // running 重进时误补「思考中」占位。
+  app.ws.emit('sf-s1', {
+    type: 'snapshot', header: { running: true }, cursor: 2, hasMore: false,
+    projections: { values: {} },
+    records: [
+      { event: { seq: 1, type: 'user/message', time: T0, data: { content: 'q', source: { kind: 'user' } } } },
+      // 载荷按 app.js 文件头登记的文档形状：{turn, step, index, dt, texts}
+      { event: { seq: 2, type: 'chunkrow/text-chunks', time: T0, data: { turn: 1, step: 1, index: 0, dt: 0, texts: ['packed history output'] } } },
+    ],
+  })
+  await waitFor(() => app.document.querySelectorAll('.msg').length === 2)
+  // 渲染断言钉住打包分片的拼接路径（texts 整段丢掉时这里挂红，不能只靠推导断言）
+  await waitFor(() => (app.document.querySelector('.msg.assistant .md') || {}).textContent)
+  const packedText = app.document.querySelector('.msg.assistant .md').textContent
+  assert.ok(packedText.includes('packed history output'), 'packed chunkrow text renders: ' + packedText)
+  assert.equal(app.document.querySelector('.thinking'), null, 'packed chunkrow output suppresses the placeholder')
+  assert.deepEqual(app.errors, [])
+})
+
+test('injected context before the turn boundary does not break the tail scan', async (t) => {
+  const T0 = 1700000000000
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  // 二审发现：注入上下文 user/message（kind=plugin）不是回合边界——
+  // assistant 输出夹在注入上下文之后同样要压住占位；只有真人消息停扫。
+  app.ws.emit('sf-s1', {
+    type: 'snapshot', header: { running: true }, cursor: 3, hasMore: false,
+    projections: { values: {} },
+    records: [
+      { event: { seq: 1, type: 'user/message', time: T0, data: { content: 'q', source: { kind: 'user' } } } },
+      { event: { seq: 2, type: 'assistant/message', time: T0, data: { turn: 1, step: 1, message: { content: [{ type: 'text', text: 'a1' }] } } } },
+      { event: { seq: 3, type: 'user/message', time: T0, data: { source: { kind: 'plugin' }, content: [{ type: 'text', text: 'ctx injected after the answer' }] } } },
+    ],
+  })
+  await waitFor(() => app.document.querySelectorAll('.msg').length === 2)
+  assert.equal(app.document.querySelector('.thinking'), null, 'injected context after assistant output does not reset the flag')
+  assert.deepEqual(app.errors, [])
+})

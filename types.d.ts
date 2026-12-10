@@ -268,9 +268,23 @@ export interface ChatState {
   thinking: HTMLElement | null
   /** S10: 本回合是否已有助手消息——真人消息/turn/start 归零，助手字节置位。 */
   sawAssistantThisTurn: boolean
-  olderBtn: HTMLElement
+  olderBtn: HTMLElement | null
   loadingOlder?: boolean
   maxSeq: number
+  /**
+   * #47-1: index of the earliest folded event in `events`. Events below it stay
+   * in memory only (no DOM) until the view scrolls near the top and a batch is
+   * folded back in (foldBack). 0 means everything in memory is folded.
+   */
+  foldStart: number
+  /**
+   * #47-2: while truthy, foldEvent replays history and must not touch live
+   * state (running, stick-scroll, titles, the thinking placeholder) — the tail
+   * state was established when the window was folded and stays authoritative.
+   */
+  replaying?: boolean
+  /** #47-2: while folding a batch backwards, new nodes insert before this node. */
+  foldBefore: HTMLElement | null
   /** Composer controls; created together with the composer, read only after that. */
   input: HTMLTextAreaElement
   sendBtn: HTMLButtonElement

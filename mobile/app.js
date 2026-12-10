@@ -1061,11 +1061,11 @@
     chat.lastAnchor = t
     if (prev == null) return
     if (Time.localDay(prev) !== Time.localDay(t)) {
-      chat.log.appendChild(el('div', 'tsep', Time.fmtDay(t)))
+      logAppend(el('div', 'tsep', Time.fmtDay(t)))
     } else if (t - prev > 1800000) {
       // Same-day gap: label with the clock time so consecutive rows never
       // repeat the same day word ("昨天 ×3" would read as a glitch).
-      chat.log.appendChild(el('div', 'tsep', Time.fmtHM(t)))
+      logAppend(el('div', 'tsep', Time.fmtHM(t)))
     }
   }
 
@@ -1500,6 +1500,10 @@
     applyFontPrefs()
     saveFontPrefs()
     syncFontSheet(sheet, true)
+    // #47-3: 在底部看最新时切档，内容高度变化会把视口抬离底部（长会话
+    // 实测 177px）。stick 是明确的粘底意图，档位切换后重新钉住；不在
+    // 底部（正在翻历史）时不强行拉回。
+    if (chat && state.view === 'chat' && chat.stick) scrollBottom(chat.box)
   }
 
   // 语言：设置面板的二级页（复用字号页的面板壳与 radiogroup 机制）。语言名用
@@ -2832,6 +2836,56 @@
   /** @type {ChatState} */
   var chat = /** @type {any} */ (null)
 
+  // #47-1: 快照本身已带全量事件，瓶颈不在数据量在 DOM——首屏只折叠尾部窗口
+  // （条数计），窗口外的历史留在 chat.events 内存里，滚动近顶时按批补 fold；
+  // 再配 .chat-log > * 的 content-visibility:auto 兜底离屏渲染成本。
+  var FOLD_WINDOW = 200
+  var FOLD_BATCH = 100
+
+  // A chunk event past index 0 continues a step that started earlier — folding
+  // from here would cut an assistant message in half. The window start walks
+  // back to the step boundary (bounded, so one giant step can't drag the whole
+  // history back in).
+  function chunkMidEvent(/** @type {any} */ ev) {
+    if (!ev) return false
+    var d = ev.data || {}
+    if (ev.type === 'chunkrow/text-chunks' || ev.type === 'chunkrow/reasoning-chunks') return d.index > 0
+    if (ev.type === 'assistant/chunk' && d.chunk) {
+      return d.chunk.index > 0 && (d.chunk.type === 'text-delta' || d.chunk.type === 'reasoning-delta')
+    }
+    return false
+  }
+
+  function foldWindowStart() {
+    var start = Math.max(0, chat.events.length - FOLD_WINDOW)
+    // 回退不设上限（复核发现：超窗 step 只显示尾部 400 条分片，正文声称的
+    // 「不截断」与上限矛盾）——超长 step 整段折入，接受一次性渲染成本。
+    while (start > 0 && chunkMidEvent(chat.events[start] && chat.events[start].event)) start--
+    return start
+  }
+
+  // Every node folded from an event enters the log through here: while a
+  // history batch is being folded backwards (foldBack / loadOlder), nodes
+  // insert before chat.foldBefore instead of appending — the 7 former
+  // appendChild calls (separators, live bubbles, tool cards, user messages,
+  // compaction notes, the thinking row) would otherwise drop live chunks and
+  // anchors at the tail, out of order. The older button and the empty note
+  // are structural: both are written only while no batch is in progress.
+  function logAppend(/** @type {HTMLElement} */ node) {
+    if (chat.foldBefore) chat.log.insertBefore(node, chat.foldBefore)
+    else chat.log.appendChild(node)
+  }
+
+  // 折出可见消息后空态行就没有存在意义。页首不是 user 时走不到 user/message
+  // 分支里的摘除逻辑（复核发现：分页两条 assistant 开头，空态行留在消息下面），
+  // 每批折叠完统一到这里处理；空态行若正当前插锚点，先把锚点挪到下一节点。
+  function dropEmptyNote() {
+    var en = chat.log.querySelector('.empty-note')
+    if (!en || !chat.log.querySelector('.msg')) return
+    if (chat.foldBefore === en) chat.foldBefore = /** @type {any} */ (en.nextElementSibling)
+    en.remove()
+  }
+
   function textOfBlocks(/** @type {any} */ content) {
     if (typeof content === 'string') return content
     if (!content || !content.length) return ''
@@ -2894,6 +2948,10 @@
     if (Date.now() < (chat.ignoreScrollUntil || 0)) return
     chat.stick = gapToBottom(chat.box) < 48
     paintJump()
+    // #47-1: 滚近顶部时把内存里未折叠的历史补一批进来（约 1.5 屏内）。
+    // 程序回底不会落到这里：scrollBottom 设了 ignoreScrollUntil。
+    var edge = Math.max(600, chat.box.clientHeight * 1.5)
+    if (chat.box.scrollTop < edge) foldBack(FOLD_BATCH)
   }
 
   function stepKey(/** @type {any} */ turn, /** @type {any} */ step) { return turn + ':' + step }
@@ -2907,13 +2965,16 @@
     var node = el('div', 'msg assistant live')
     var body = el('div', 'md')
     node.appendChild(body)
-    chat.log.appendChild(node)
+    logAppend(node)
     st = { node: node, body: body, texts: Object.create(null), reasoning: Object.create(null), reasonEl: null, raf: 0 }
     chat.steps[key] = st
     // S10: 首个助手字节落地——assistant/chunk 与 assistant/message 都
     // 汇聚到这一步，置位后占位即可回收（live 与历史重放同路）。
-    chat.sawAssistantThisTurn = true
-    refreshThinking()
+    // #47-2: 历史重放不写实时态——旧历史的助手字节不得回收当前占位。
+    if (!chat.replaying) {
+      chat.sawAssistantThisTurn = true
+      refreshThinking()
+    }
     return st
   }
 
@@ -3054,7 +3115,7 @@
       head.setAttribute('aria-expanded', body.hidden ? 'false' : 'true')
     })
     node.appendChild(head); node.appendChild(body)
-    chat.log.appendChild(node)
+    logAppend(node)
     c = { node: node, name: nm, sum: sum, st: stEl, body: body, args: '', tool: '' }
     chat.cards[callId] = c
     return c
@@ -3120,17 +3181,23 @@
         if (kind && kind !== 'user') break
         // S10: 历史里没有 turn/* 标记也能对上——真人消息即新回合，
         // 重置本回合标志，后续回合占位才能再次出现。
-        chat.sawAssistantThisTurn = false
+        // #47-2: 历史重放不写实时态（标志与滚动跟随都归尾部真实状态）。
+        if (!chat.replaying) chat.sawAssistantThisTurn = false
         var ut = textOfBlocks(d.content)
         if (ut) {
           var en = chat.box.querySelector('.empty-note')
-          if (en) en.remove()
+          if (en) {
+            // #47-2: 空态行若正充当前插锚点（翻页/补 fold 批的首个节点），锚点先
+            // 顺移到它的下一位——摘掉之后 insertBefore 再引用它会抛 NotFoundError。
+            if (chat.foldBefore === en) chat.foldBefore = /** @type {any} */ (en.nextElementSibling)
+            en.remove()
+          }
           var ts = typeof ev.time === 'number' ? ev.time : null
           if (ts != null) anchorTime(ts)
           var ub = el('div', 'msg user', ut)
           if (ts != null) ub.appendChild(el('span', 'mt', Time.fmtHM(ts)))
-          chat.log.appendChild(ub)
-          maybeScroll(chat.box)
+          logAppend(ub)
+          if (!chat.replaying) maybeScroll(chat.box)
         }
         break
       }
@@ -3141,17 +3208,17 @@
         if (c.type === 'text-delta') {
           st.texts[c.index] = (st.texts[c.index] || '') + c.text
           paintLiveStep(st)
-          maybeScroll(chat.box)
+          if (!chat.replaying) maybeScroll(chat.box)
         } else if (c.type === 'reasoning-delta') {
           st.reasoning[c.index] = (st.reasoning[c.index] || '') + c.text
           paintLiveStep(st)
-          maybeScroll(chat.box)
+          if (!chat.replaying) maybeScroll(chat.box)
         }
         break
       }
       case 'assistant/message': {
         finalizeStep(d.turn, d.step, d.message, d.interrupted, ev.time)
-        maybeScroll(chat.box)
+        if (!chat.replaying) maybeScroll(chat.box)
         break
       }
       case 'tool/call': {
@@ -3172,11 +3239,13 @@
         var isErr = !!d.error || !!rb.isError
         var rc = toolCard(bid)
         paintToolResult(rc, textOfBlocks(rb.content), isErr)
-        maybeScroll(chat.box)
+        if (!chat.replaying) maybeScroll(chat.box)
         break
       }
       case 'session/title': {
-        if (d.title && chat.id) {
+        // #47-2: 旧历史里的标题不得覆写当前会话标题（快照 projections 与
+        // live 标题才是最新值），重放路径整个跳过。
+        if (!chat.replaying && d.title && chat.id) {
           state.titles[chat.id] = d.title
           var h1 = document.querySelector('.hd h1')
           if (h1) h1.textContent = d.title
@@ -3184,19 +3253,25 @@
         break
       }
       case 'compaction/summary': {
-        chat.log.appendChild(el('div', 'chatnote', T.compacted))
+        logAppend(el('div', 'chatnote', T.compacted))
         break
       }
       case 'turn/start': {
-        chat.running = true
-        // S10: 新回合从零起算——上一回合的助手消息不再压制占位。
-        chat.sawAssistantThisTurn = false
-        paintComposer()
+        // #47-2: 历史里的回合边界不重放实时态——running 与输入区按钮是
+        // 尾部真实状态，旧历史的 turn/* 不得改写。
+        if (!chat.replaying) {
+          chat.running = true
+          // S10: 新回合从零起算——上一回合的助手消息不再压制占位。
+          chat.sawAssistantThisTurn = false
+          paintComposer()
+        }
         break
       }
       case 'turn/end': {
-        chat.running = false
-        paintComposer()
+        if (!chat.replaying) {
+          chat.running = false
+          paintComposer()
+        }
         break
       }
       default: break // step markers, request/*, todo/write: not rendered
@@ -3206,20 +3281,40 @@
   /**
    * A static history replay feeds `chunkrow/*` frames through paintLiveStep(),
    * which paints plain text while streaming. Once the replay is done the text
-   * is final, so upgrade every replayed bubble to markdown in one pass instead
+   * is final, so upgrade the replayed bubbles to markdown in one pass instead
    * of leaving `**`/`##` literals on screen.
+   *
+   * #47-2: only steps created by the batch just folded (`keysBefore` holds the
+   * keys that existed before it) — the full set would also strip `.live` from
+   * a bubble that is streaming right now. Pending rAF repaints of upgraded
+   * steps are cancelled: this pass writes the authoritative final render.
    */
-  function renderHistoricalSteps() {
+  function renderHistoricalSteps(/** @type {string[]} */ keysBefore) {
     var keys = Object.keys(chat.steps)
     for (var i = 0; i < keys.length; i++) {
+      if (keysBefore.indexOf(keys[i]) >= 0) continue
       var st = chat.steps[keys[i]]
       if (!st || !st.body) continue
+      if (st.raf) { cancelAnimationFrame(st.raf); st.raf = 0 }
       var text = liveText(st)
-      var hasReason = !!st.reasonEl
-      syncStepChrome(st, text, hasReason)
-      if (!text) continue
-      var html = renderMd(text)
-      if (html) st.body.innerHTML = html
+      var reason = liveReasoning(st)
+      if (reason && !st.reasonEl) {
+        // 历史定稿的思考折叠：首建时即用定稿标题（「思考过程」），与
+        // finalizeStep 的接管语义一致，不留「思考中…」标题在历史泡上。
+        var det = el('details', 'reasoning')
+        det.appendChild(el('summary', null, T.thinking))
+        st.reasonEl = el('div', 'reasoning-body')
+        det.appendChild(st.reasonEl)
+        st.node.insertBefore(det, st.body)
+        st.reasonDet = det
+      }
+      if (reason && st.reasonEl) st.reasonEl.textContent = reason
+      syncStepChrome(st, text, !!st.reasonEl)
+      if (text) {
+        var html = renderMd(text)
+        if (html) { st.body.innerHTML = html; st.body.classList.remove('raw') }
+        else { st.body.classList.add('raw'); st.body.textContent = text } // rAF 已取消，纯文本回落由这里兜底
+      }
       st.node.classList.remove('live')
     }
   }
@@ -3233,20 +3328,156 @@
     // 历史（含压缩页）里的真人消息与助手输出会各自落位。
     chat.sawAssistantThisTurn = false
     chat.maxSeq = chat.cursor || 0
-    if (chat.hasMore) {
+    // 重连重建时旧按钮节点已随整树移除，引用一并作废。
+    chat.olderBtn = null
+    // #47-1: 只折叠尾部窗口，窗口外的历史留在内存（foldStart 记下标），
+    // 滚动近顶按批补 fold；「加载更早」只在积压清完后出现（foldStart===0），
+    // 否则分页取回的新页会插到未折叠积压上方，顺序错乱。
+    chat.foldStart = foldWindowStart()
+    if (chat.hasMore && chat.foldStart === 0) {
       var older = el('button', 'older', T.loadOlder)
       older.addEventListener('click', loadOlder)
       chat.log.appendChild(older)
       chat.olderBtn = older
     }
+    chat.replaying = true
     for (var i = 0; i < chat.events.length; i++) {
       var ev = chat.events[i] && chat.events[i].event
+      // maxSeq 必须遍历全量 events 求最大：窗口外的旧事件也要算，否则
+      // live 去重会漏、旧事件会被当新事件重放。
       if (ev && typeof ev.seq === 'number' && ev.seq > chat.maxSeq) chat.maxSeq = ev.seq
-      foldEvent(chat.events[i])
+      if (i >= chat.foldStart) foldEvent(chat.events[i])
     }
-    renderHistoricalSteps()
+    chat.replaying = false
+    chat.foldBefore = null
+    // 重放时 stepBubble 跳过置位，sawAssistantThisTurn 仍为清零态；running
+    // 会话重进时 refreshThinking 靠它决定是否补「思考中」占位（复核发现：
+    // 快照里已有助手输出仍显示占位）。从尾部推导：最后一条 user/turn-start
+    // 之后有 assistant 输出就置真。
+    chat.sawAssistantThisTurn = assistantAfterLastUserTurn()
+    renderHistoricalSteps([])
     refreshThinking()
     scrollBottom(chat.box)
+  }
+
+  // 尾部扫描「当前回合是否已有助手输出」：从最后一条真人 user/message 或
+  // turn/start 起算，其后任何 assistant 消息、分片或打包历史 chunkrow 都算
+  // （二审发现：chunkrow 同样走 stepBubble，漏了会在 running 重进时误补占位）；
+  // 注入上下文的 user/message（source.kind=plugin）不是回合边界，不停扫
+  // （assistant 输出夹在注入上下文后面同样成立）；tool/系统事件不停扫。
+  function assistantAfterLastUserTurn() {
+    for (var i = chat.events.length - 1; i >= 0; i--) {
+      var ev = chat.events[i] && chat.events[i].event
+      if (!ev) continue
+      var t = ev.type
+      if (t === 'assistant/message' || t === 'assistant/chunk' || t === 'chunkrow/text-chunks' || t === 'chunkrow/reasoning-chunks') return true
+      if (t === 'turn/start') return false
+      if (t === 'user/message') {
+        var d = /** @type {any} */ (ev.data || {})
+        var kind = d.source && d.source.kind
+        if (!kind || kind === 'user') return false
+        continue
+      }
+    }
+    return false
+  }
+
+  /**
+   * #47-1: 折叠 [start, foldStart) 的一批历史事件并前插。用户滚到近顶时
+   * 由 onChatScroll 调用；批内走 replaying 守卫（不写实时态、不跟随滚动），
+   * 结束后按 scrollHeight 差补偿 scrollTop，视口内容原地不动。
+   */
+  function foldBack(/** @type {number} */ count) {
+    if (!chat || chat.foldStart <= 0) return
+    var end = chat.foldStart
+    var start = Math.max(0, end - count)
+    while (start > 0 && chunkMidEvent(chat.events[start] && chat.events[start].event)) start--
+    if (start >= end) return
+    /** @type {any} */ var firstFolded = chat.log.firstElementChild
+    var keysBefore = Object.keys(chat.steps)
+    // 复核发现（#47-1 二轮）：补偿用的 scrollHeight 差在 content-visibility 下
+    // 会被占位估值带偏——新折的历史节点从未渲染，按 64px 占位计高，真实渲染
+    // 后（长消息 ~180px）视口会跳一截，批越大跳得越多。量测与补偿全程挂
+    // measure（fillViewport 同款：按真实尺寸渲染），oldH 与补偿用同一基准，
+    // 视口才真的原地不动。
+    // measure 只摘自己挂的那层：fillViewport 判定「是否不足一屏」期间外层已
+    // 挂着 measure，foldBack 再挂/再摘会让外层第二轮 while 判定退回 CV 占位
+    // 高度，误判「已经可滚动」提前停住（复核发现，尾部无可视消息时积压不可达）。
+    var ownedMeasure = !chat.log.classList.contains('measure')
+    chat.log.classList.add('measure')
+    var oldH = chat.box.scrollHeight
+    var oldTop = chat.box.scrollTop
+    try {
+      chat.foldBefore = firstFolded
+      chat.replaying = true
+      for (var i = start; i < end; i++) foldEvent(chat.events[i])
+      chat.replaying = false
+      dropEmptyNote()
+      chat.foldBefore = null
+      chat.foldStart = start
+      renderHistoricalSteps(keysBefore)
+      // 积压清完且还有更早的分页时，「加载更早」从这里开始接管。
+      if (start === 0 && chat.hasMore && !chat.olderBtn) {
+        var older = el('button', 'older', T.loadOlder)
+        older.addEventListener('click', loadOlder)
+        chat.log.insertBefore(older, chat.log.firstChild)
+        chat.olderBtn = older
+      }
+      refixBoundaryAnchor(firstFolded, end)
+      refreshThinking()
+      // 程序滚动不改变 stick 意图，也不触发误判。
+      chat.ignoreScrollUntil = Date.now() + 180
+      chat.box.scrollTop = chat.box.scrollHeight - oldH + oldTop
+    } finally {
+      if (ownedMeasure) chat.log.classList.remove('measure')
+    }
+  }
+
+  /**
+   * #47-1: 尾部窗口折出来的内容不足一屏时没有滚动条，而补 fold 只由滚动触发，
+   * 更早的历史就到不了（尾部全是注入上下文时，屏上只有空态行）。首屏渲染后
+   * 内容仍不足一屏且还有未折叠的积压，就继续按批补，直到出现滚动条或积压
+   * 补完为止；每批照常补偿 scrollTop，视口停在底部不动。
+   *
+   * content-visibility:auto 下还没渲染过的节点按占位估值计高，短消息会被高估——
+   * 刚重排完就量，会把「不足一屏」误判成「已经可滚动」。判定期间挂上 measure，
+   * 让日志里的节点按真实尺寸渲染，量完放开。
+   */
+  function fillViewport() {
+    if (!chat || !chat.box) return
+    chat.log.classList.add('measure')
+    try {
+      while (chat.foldStart > 0 && chat.box.scrollHeight <= chat.box.clientHeight) {
+        var before = chat.foldStart
+        foldBack(FOLD_BATCH)
+        if (chat.foldStart === before) return
+      }
+    } finally {
+      chat.log.classList.remove('measure')
+    }
+  }
+
+  /**
+   * #47-2: 前插批完成后，重判「本批末条 ↔ 原有首条」边界的时间分隔锚。
+   * 原首条前的旧锚按更早的 prev 判定，前插后作废——摘掉重算；本批的
+   * lastAnchor 是批内最后一条带时间事件的时间。
+   */
+  function refixBoundaryAnchor(/** @type {any} */ firstFolded, /** @type {number} */ endIdx) {
+    if (!chat || !firstFolded || !firstFolded.isConnected) return
+    var prev = firstFolded.previousElementSibling
+    if (prev && prev.classList.contains('tsep')) prev.remove()
+    var tn = null
+    for (var i = endIdx; i < chat.events.length; i++) {
+      var ev = chat.events[i] && chat.events[i].event
+      if (ev && typeof ev.time === 'number') { tn = ev.time; break }
+    }
+    var ta = chat.lastAnchor
+    if (tn == null || ta == null) return
+    if (Time.localDay(ta) !== Time.localDay(tn)) {
+      firstFolded.parentNode.insertBefore(el('div', 'tsep', Time.fmtDay(tn)), firstFolded)
+    } else if (tn - ta > 1800000) {
+      firstFolded.parentNode.insertBefore(el('div', 'tsep', Time.fmtHM(tn)), firstFolded)
+    }
   }
 
   function openChat(/** @type {any} */ id) {
@@ -3263,7 +3494,7 @@
     chat = /** @type {ChatState} */ (/** @type {any} */ ({
       id: id, box: null, events: [], hasMore: false, baseSeq: null, cursor: 0,
       maxSeq: 0, steps: Object.create(null), cards: Object.create(null), olderBtn: null,
-      lastAnchor: null,
+      lastAnchor: null, foldStart: 0, replaying: false, foldBefore: null,
       projections: null, running: !!(s && s.running),
       stick: true, ignoreScrollUntil: 0, jump: null,
       thinking: null, sawAssistantThisTurn: false,
@@ -3316,6 +3547,7 @@
     })
     app.appendChild(chat.jump)
     fullRenderChat()
+    fillViewport()
     // System events (preset/policy/inbox) fold to nothing visible — judge
     // emptiness by rendered messages, not the raw event count.
     if (!chat.box.querySelector('.msg')) {
@@ -3358,14 +3590,37 @@
       if (chat !== me) return
       var older = (v && v.records) || []
       if (older.length) {
+        var ownedMeasure = !chat.log.classList.contains('measure')
+        chat.log.classList.add('measure')
         var oldH = chat.box.scrollHeight
         var oldTop = chat.box.scrollTop
         chat.events = older.concat(chat.events)
         var first = older[0] && older[0].event
         chat.baseSeq = first && typeof first.seq === 'number' ? first.seq : chat.baseSeq
         chat.hasMore = !!(v && v.hasMore)
-        fullRenderChat()
-        chat.box.scrollTop = chat.box.scrollHeight - oldH + oldTop
+        // #47-2: 只折叠新页并前插，不再 fullRenderChat 整树重放——翻页长任务
+        // 随消息总数线性增长的根源。按钮只在积压清完（foldStart===0）时存在，
+        // 所以这里必然整页折叠，foldStart 保持 0。
+        // 补偿期间挂 measure（同 foldBack，oldH 与补偿同基准）：CV 占位会把
+        // scrollHeight 差带偏，真实渲染后视口跳一截。
+        chat.lastAnchor = null
+        /** @type {any} */ var firstFolded = chat.olderBtn ? chat.olderBtn.nextElementSibling : chat.log.firstElementChild
+        var keysBefore = Object.keys(chat.steps)
+        try {
+          chat.foldBefore = firstFolded
+          chat.replaying = true
+          for (var i = 0; i < older.length; i++) foldEvent(older[i])
+          chat.replaying = false
+          dropEmptyNote()
+          chat.foldBefore = null
+          renderHistoricalSteps(keysBefore)
+          if (!chat.hasMore && chat.olderBtn) chat.olderBtn.remove()
+          refixBoundaryAnchor(firstFolded, older.length)
+          refreshThinking()
+          chat.box.scrollTop = chat.box.scrollHeight - oldH + oldTop
+        } finally {
+          if (ownedMeasure) chat.log.classList.remove('measure')
+        }
       } else {
         chat.hasMore = false
         if (chat.olderBtn) chat.olderBtn.remove()
@@ -3633,7 +3888,7 @@
         dots.appendChild(el('i'))
         thinkRow.appendChild(dots)
         thinkRow.appendChild(el('span', 'thinking-text', T.thinkingLive))
-        chat.log.appendChild(thinkRow)
+        logAppend(thinkRow)
         chat.thinking = thinkRow
         maybeScroll(chat.box)
       }

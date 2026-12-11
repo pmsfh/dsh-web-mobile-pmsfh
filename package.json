@@ -11,6 +11,8 @@
     "type": "git",
     "url": "git+https://github.com/renlang119/dsh-web-mobile-pmsfh.git"
   },
+  "homepage": "https://github.com/renlang119/dsh-web-mobile-pmsfh",
+  "bugs": "https://github.com/renlang119/dsh-web-mobile-pmsfh/issues",
   "description": "A standalone mobile page for DeepSeek Harness with conversations, attachments, approvals and workspace file browsing. Desktop UI untouched.",
   "keywords": [
     "dsh",
@@ -53,7 +55,7 @@
     "test": "node --test",
     "test:cov": "npm run test:cov:core && npm run test:cov:app",
     "test:cov:core": "node --experimental-test-coverage --test-coverage-include=\"lib/**/*.js\" --test-coverage-include=\"client/**/*.js\" --test-coverage-lines=96 --test-coverage-branches=86 --test-coverage-functions=92 --test $(find test -maxdepth 1 -name '*.test.mjs' ! -name 'dom-smoke.test.mjs' -print | sort)",
-    "test:cov:app": "node --experimental-test-coverage --test-coverage-include=\"mobile/app.js\" --test-coverage-lines=78 --test-coverage-branches=66 --test-coverage-functions=76 --test test/dom-smoke.test.mjs",
+    "test:cov:app": "node --experimental-test-coverage --test-coverage-include=\"mobile/app.js\" --test-coverage-lines=90 --test-coverage-branches=74 --test-coverage-functions=85 --test test/dom-smoke.test.mjs",
     "smoke:browser": "node tools/browser-smoke.mjs",
     "e2e:smoke": "node tools/e2e/release-smoke.mjs"
   },

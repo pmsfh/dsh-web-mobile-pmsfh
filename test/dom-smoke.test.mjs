@@ -3481,7 +3481,7 @@ test('a session created here keeps its workspace grouping until the server proje
   await waitFor(() => app.document.querySelectorAll('.srow').length >= 3)
   const groupOf = (title) => {
     const row = [...app.document.querySelectorAll('.srow')].find((r) => r.textContent.includes(title))
-    if (!row) return '(row not found)'
+    if (!row) throw new Error('groupOf: no list row matches ' + title)
     const g = row.closest('.ws-group')
     return g ? g.querySelector('.ws-head').textContent.trim() : '(ungrouped)'
   }
@@ -4075,7 +4075,7 @@ test('a late effort reply does not close a sheet the user opened meanwhile', asy
 
 // ── 二轮 review 区 6（#40）：vendor 14.3.3 升级后的载荷矩阵固化与渲染耗时护栏 ────
 
-test('the 19-payload matrix renders inert: no script, no on*, whitelisted hrefs, external links carry target/rel', async (t) => {
+test('the 20-payload matrix renders inert: no script, no on*, whitelisted hrefs, external links carry target/rel', async (t) => {
   const app = createApp()
   t.after(() => app.dom.window.close())
   await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
@@ -4102,6 +4102,8 @@ test('the 19-payload matrix renders inert: no script, no on*, whitelisted hrefs,
     'table\n| a | b |\n|---|---|\n| ' + S + '>window.__x=5</scr' + 'ipt> | [j](' + J + ':1) |',
     'ref link [x][r]\n\n[r]: ' + J + ':alert(1)',
     'html entity href [x](https://ok.example/?q=' + S + '>alert(1)</scr' + 'ipt>)',
+    // #48-4：矩阵此前没有图片载荷，「remote images degrade」那条断言一直空转
+    'remote image ![r](https://evil.example/x.png) and local ![l](/static/x.png)',
   ]
   emitSnapshot(app, payloads.map((text, i) => ({ event: {
     seq: i + 1, type: 'assistant/message', time: Date.now(),
@@ -4121,10 +4123,14 @@ test('the 19-payload matrix renders inert: no script, no on*, whitelisted hrefs,
         assert.match(a.getAttribute('rel') || '', /noopener/, 'external link blocks opener')
       }
     }
-    for (const img of box.querySelectorAll('img')) {
-      assert.doesNotMatch(img.getAttribute('src') || '', /^https?:/, 'remote images degrade to plain links')
-    }
   }
+  // #48-4（可选）：内层 a/img 循环在矩阵改空或渲染路径变化时会空转——计数钉住
+  // 两条实际行为：链接至少出现过；remote 图降级成链接（validateLink 只放行
+  // http(s)/mailto，真 <img> 在产品里不会渲染——内层 img 循环是死守卫，行为
+  // 在这里钉死）。
+  assert.ok(mds.some((b) => b.querySelector('a')), 'at least one link renders across the payloads')
+  assert.ok(mds.some((b) => b.querySelector('a[href="https://evil.example/x.png"]')), 'remote image degrades to a plain link')
+  assert.ok(!mds.some((b) => b.querySelector('img')), 'no raw img renders: validateLink rejects non-http(s) sources')
   assert.equal(app.window.__x, undefined, 'no handler ever ran')
   assert.deepEqual(app.errors.filter((e) => !String(e).includes('[md]')), [])
 })
@@ -4367,5 +4373,163 @@ test('injected context before the turn boundary does not break the tail scan', a
   })
   await waitFor(() => app.document.querySelectorAll('.msg').length === 2)
   assert.equal(app.document.querySelector('.thinking'), null, 'injected context after assistant output does not reset the flag')
+  assert.deepEqual(app.errors, [])
+})
+
+test('picking Full access runs the acknowledge gate and only applies the preset after Enable', async (t) => {
+  const app = createApp({ rpc: { '/api/directoryPicker/list': () => DIR_LIST } })
+  t.after(() => app.dom.window.close())
+  await openFolderPicker(app)
+  const fullAccess = () => [...app.document.querySelectorAll('.sheet .cs-perm')].find((b) => b.textContent.includes('Full access'))
+  fullAccess().click()
+  // #48-1：整函数此前无用例——确认框结构、Enable 的勾选门、取消不落定、启用才落定
+  await waitFor(() => app.document.querySelector('.cs-confirm-title'))
+  assert.match(app.document.querySelector('.cs-confirm-title').textContent, /完全权限|Full access/)
+  const cancel = [...app.document.querySelectorAll('.cs-confirm .btn-ghost')][0]
+  const enable = [...app.document.querySelectorAll('.cs-confirm .btn-primary')][0]
+  assert.equal(enable.disabled, true, 'Enable waits for the acknowledge checkbox')
+  app.document.querySelector('.cs-ack-box').click()
+  assert.equal(enable.disabled, false, 'checking the acknowledge box unlocks Enable')
+  cancel.click()
+  await waitFor(() => !app.document.querySelector('.cs-confirm-title'))
+  assert.ok(!app.document.querySelector('.sheet .cs-perm.active').textContent.includes('Full access'), 'Cancel leaves the preset alone')
+  fullAccess().click()
+  await waitFor(() => app.document.querySelector('.cs-confirm-title'))
+  app.document.querySelector('.cs-ack-box').click()
+  ;[...app.document.querySelectorAll('.cs-confirm .btn-primary')][0].click()
+  await waitFor(() => !app.document.querySelector('.cs-confirm-title'))
+  assert.ok(app.document.querySelector('.sheet .cs-perm.active').textContent.includes('Full access'), 'Enable applies the preset')
+  assert.deepEqual(app.errors, [])
+})
+
+test('the modal focus trap wraps Tab at both ends and parks focus when nothing is focusable', async (t) => {
+  const app = createApp({ rpc: { '/api/directoryPicker/list': () => DIR_LIST } })
+  t.after(() => app.dom.window.close())
+  await openFolderPicker(app)
+  ;[...app.document.querySelectorAll('.sheet .cs-perm')].find((b) => b.textContent.includes('Full access')).click()
+  await waitFor(() => app.document.querySelector('.cs-confirm-title'))
+  // 确认壳有 checkbox + 取消 + 启用，可聚焦 ≥2 才测得了回绕——模型面板只有
+  // close 一个按钮，first===last，两端回绕断言会空转（#50-1 初审发现）。
+  for (const b of app.document.querySelectorAll('.cs-confirm button, .cs-confirm input')) {
+    Object.defineProperty(b, 'offsetWidth', { configurable: true, get: () => 10 })
+  }
+  const focusables = () => [...app.document.querySelectorAll('.cs-confirm button, .cs-confirm input')].filter((b) => b.tabIndex >= 0 && !b.disabled)
+  assert.ok(focusables().length >= 2, 'the shell has at least two focusables for wrap testing')
+  const first = focusables()[0]
+  const last = focusables()[focusables().length - 1]
+  // 两端回绕：最后一个上 Tab 回第一个，第一个上 Shift+Tab 去最后一个
+  last.focus()
+  last.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
+  assert.equal(app.document.activeElement, first, 'Tab on the last focusable wraps to the first')
+  first.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }))
+  assert.equal(app.document.activeElement, last, 'Shift+Tab on the first wraps to the last')
+  // 焦点在壳外：Tab 也进壳（!inside 回绕）
+  app.document.body.focus()
+  app.document.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
+  assert.equal(app.document.activeElement, first, 'Tab from outside the shell lands on the first focusable')
+  // 无可聚焦：全部禁掉 → preventDefault + 焦点停到壳盒（tabindex=-1）
+  for (const b of focusables()) b.tabIndex = -1
+  const box = app.document.querySelector('.cs-confirm')
+  const ev = new app.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+  app.document.dispatchEvent(ev)
+  assert.equal(ev.defaultPrevented, true, 'Tab is consumed when nothing is focusable')
+  assert.equal(app.document.activeElement, box, 'focus parks on the dialog box itself')
+  assert.deepEqual(app.errors, [])
+})
+
+test('a successful download lands the bytes as a file link and revokes the object url later', async (t) => {
+  const app = createApp({ rpc: {
+    'workspaceFiles/list': () => ({ entries: [{ name: 'a.txt', type: 'file' }] }),
+    'workspaceFiles/readBytes': () => ({ data: btoa('hello file') }),
+  } })
+  t.after(() => app.dom.window.close())
+  // #48-1：成功落盘路径——base64 解码 → Blob → objectURL → a[download] 点击后移除 → 1500ms 后 revoke
+  let url = ''
+  app.window.URL.createObjectURL = (blob) => { url = 'blob:fake/' + blob.size; return url }
+  app.window.URL.revokeObjectURL = (u) => { app.window.__revoked = u }
+  app.window.HTMLAnchorElement.prototype.click = function () { app.window.__downloaded = { name: this.download, href: this.href } }
+  await openChat(app)
+  emitSnapshot(app, msgRecords(1, 2), 's1', 2)
+  await waitFor(() => app.document.querySelector('.c-attach'))
+  app.document.querySelector('.c-attach').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('Download')).click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('a.txt')).click()
+  await waitFor(() => app.window.__downloaded)
+  assert.equal(app.window.__downloaded.name, 'a.txt', 'the helper link carries the file name')
+  assert.equal(app.window.__downloaded.href, url, 'the link points at the object url')
+  assert.equal(url, 'blob:fake/10', 'hello file decodes to 10 bytes')
+  assert.equal(app.document.querySelector('a[download]'), null, 'the helper link is removed right after the click')
+  await waitFor(() => app.window.__revoked === url)
+  assert.deepEqual(app.errors.filter((e) => !String(e).includes('[download]')), [])
+})
+
+test('a finalized step folds in its reasoning and re-titles the live thinking summary', async (t) => {
+  const T0 = 1700000000000
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  app.ws.emit('sf-s1', { type: 'snapshot', header: { running: true }, cursor: 1, hasMore: false, projections: { values: {} },
+    records: [{ event: { seq: 1, type: 'user/message', time: T0, data: { content: 'q', source: { kind: 'user' } } } }] })
+  // #48-1：流式 reasoning 先建 live 折叠（「思考中…」），定稿带 reasoning 时改标题并写定正文
+  app.window.__dshwm.dispatch('session/event', { sessionId: 's1', event: { seq: 2, type: 'assistant/chunk', time: T0,
+    data: { turn: 1, step: 1, chunk: { index: 0, type: 'reasoning-delta', text: '边想边做' } } } } )
+  await waitFor(() => app.document.querySelector('.msg.assistant .reasoning'))
+  assert.equal(app.document.querySelector('.msg.assistant .reasoning summary').textContent, 'Thinking…', 'live reasoning uses the live title')
+  app.window.__dshwm.dispatch('session/event', { sessionId: 's1', event: { seq: 3, type: 'assistant/message', time: T0,
+    data: { turn: 1, step: 1, message: { content: [{ type: 'reasoning', text: '完整的思考' }, { type: 'text', text: '最终回答' }] } } } } )
+  await waitFor(() => app.document.querySelector('.msg.assistant:not(.live) .reasoning'))
+  const det = app.document.querySelector('.msg.assistant .reasoning')
+  assert.equal(det.querySelector('summary').textContent, 'Thinking', 'the finalized summary leaves the live title')
+  assert.equal(det.querySelector('.reasoning-body').textContent, '完整的思考')
+  assert.ok(app.document.querySelector('.msg.assistant .md').textContent.includes('最终回答'))
+  // 定稿直接带 reasoning、没有 live 阶段：折叠块此处首建
+  app.window.__dshwm.dispatch('session/event', { sessionId: 's1', event: { seq: 5, type: 'assistant/message', time: T0,
+    data: { turn: 2, step: 1, message: { content: [{ type: 'reasoning', text: '一步到位的思考' }, { type: 'text', text: '直接定稿' }] } } } } )
+  await waitFor(() => app.document.querySelectorAll('.msg.assistant .reasoning').length === 2)
+  const second = [...app.document.querySelectorAll('.msg.assistant')].pop()
+  assert.equal(second.querySelector('.reasoning-body').textContent, '一步到位的思考', 'a step finalized without a live phase folds reasoning in on first use')
+  assert.deepEqual(app.errors, [])
+})
+
+test('without the markdown renderer live chunks paint as raw text and reasoning still folds', async (t) => {
+  const T0 = 1700000000000
+  const app = createApp({ noMarkdown: true })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  app.ws.emit('sf-s1', { type: 'snapshot', header: { running: true }, cursor: 1, hasMore: false, projections: { values: {} },
+    records: [{ event: { seq: 1, type: 'user/message', time: T0, data: { content: 'q', source: { kind: 'user' } } } }] })
+  // #48-1：渲染器缺席时的 raw 回退——正文按纯文本上屏并挂 raw 类
+  app.window.__dshwm.dispatch('session/event', { sessionId: 's1', event: { seq: 2, type: 'assistant/chunk', time: T0,
+    data: { turn: 1, step: 1, chunk: { index: 0, type: 'text-delta', text: '**raw** 未渲染' } } } } )
+  await waitFor(() => app.document.querySelector('.msg.assistant .md') && app.document.querySelector('.msg.assistant .md').classList.contains('raw'))
+  const body = app.document.querySelector('.msg.assistant .md')
+  assert.equal(body.textContent, '**raw** 未渲染', 'no renderer: the text lands verbatim')
+  assert.equal(body.querySelector('strong'), null, 'nothing is parsed')
+  // live 态的 reasoning 折叠也在这一步首建
+  app.window.__dshwm.dispatch('session/event', { sessionId: 's1', event: { seq: 3, type: 'assistant/chunk', time: T0,
+    data: { turn: 1, step: 1, chunk: { index: 0, type: 'reasoning-delta', text: '裸渲染下的思考' } } } } )
+  await waitFor(() => app.document.querySelector('.msg.assistant .reasoning'))
+  assert.equal(app.document.querySelector('.msg.assistant .reasoning-body').textContent, '裸渲染下的思考')
+  assert.equal(app.document.querySelector('.msg.assistant .reasoning summary').textContent, 'Thinking…')
+  assert.deepEqual(app.errors, [])
+})
+
+test('returning from a deep link with no history falls back to the list after the timeout', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  // #48-1：history.back() 不产生 hashchange（无历史可退）→ 250ms 后 replaceState 回列表
+  app.window.history.replaceState(null, '', '#/s/s1')
+  app.window.dispatchEvent(new app.window.Event('hashchange'))
+  emitSnapshot(app, msgRecords(1, 2), 's1', 2)
+  await waitFor(() => app.document.querySelector('.c-input'))
+  app.document.querySelector('.hd .back').click()
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3, 15000)
+  assert.ok(app.window.location.hash === '#/' || app.window.location.hash === '', 'the fallback lands on the list route')
+  assert.equal(app.document.querySelector('.hd .back'), null, 'the chat header is gone')
   assert.deepEqual(app.errors, [])
 })

@@ -110,6 +110,17 @@ async function checkFontSheet(page) {
     const node = document.querySelector('.srow .t, .ws-name')
     return node ? getComputedStyle(node).fontSize : ''
   })
+  // 字体变更/复位是同步 CSS 变量更新，但真实浏览器可能还在上一帧；
+  // 不靠固定 80ms 猜，等到目标字号真正落到元素上再读。
+  const readSizeWhen = async (want, different) => {
+    await page.waitForFunction(({ want, different }) => {
+      const node = document.querySelector('.srow .t, .ws-name')
+      if (!node) return false
+      const size = getComputedStyle(node).fontSize
+      return different ? size !== want : size === want
+    }, { want, different }, { timeout: 5000 }).catch(() => {})
+    return readSize()
+  }
   const before = await readSize()
   if (!before) {
     check('font sheet', true, 'no list text to measure')
@@ -120,11 +131,9 @@ async function checkFontSheet(page) {
   await page.locator('.sheet .sheet-item.si-row').first().click()
   await page.waitForSelector('.fs-opt', { timeout: 5000 })
   await page.locator('.fs-opt[data-scale="1.25"]').click()
-  await page.waitForTimeout(80)
-  const after = await readSize()
+  const after = await readSizeWhen(before, true)
   await page.locator('.fs-reset').click()
-  await page.waitForTimeout(80)
-  const reset = await readSize()
+  const reset = await readSizeWhen(before, false)
   check('font sheet', before !== after && reset === before, `${before} -> ${after} -> ${reset}`)
   await page.keyboard.press('Escape')
   await page.waitForTimeout(60)

@@ -14,7 +14,7 @@ official code.
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![topic](https://img.shields.io/badge/topic-dsh--plugin-amber)](https://github.com/topics/dsh-plugin)
 [![npm](https://img.shields.io/npm/v/dsh-web-mobile-pmsfh.svg)](https://www.npmjs.com/package/dsh-web-mobile-pmsfh)
-[![dsh](https://img.shields.io/badge/dsh-0.2.2%20~%200.2.3-5B6EF5)](https://github.com/deepseek-ai/deepseek-harness)
+[![dsh](https://img.shields.io/badge/dsh-0.2.2%20~%200.3-5B6EF5)](https://github.com/deepseek-ai/deepseek-harness)
 
 ## Features
 
@@ -83,8 +83,9 @@ official code.
 
 ## Quick Start
 
-Requirements: DSH `0.2.2` through `0.2.3`, prereleases included (see
-Compatibility), Node.js 24 or later, and pnpm for the `dsh plugin` command —
+Requirements: DSH `0.2.2` through `0.3`, prereleases included (see
+Compatibility); DSH 0.3 itself requires Node.js 26.13.1 or later, while the
+plugin requires Node.js 24 or later; pnpm is needed for the `dsh plugin` command —
 enable it through corepack or install it globally:
 
 ```bash
@@ -143,15 +144,16 @@ the page is closed and reopened.
 | --- | --- |
 | `0.2.2` line (`0.2.2-rc.1` through `0.2.2`) | Supported; tested on `rc.1`, `rc.2`, `rc.3`, `rc.4`, `rc.5` |
 | `0.2.3` line (alpha prereleases through the final release) | Inside the declared range; `0.2.3-alpha.3` tested, with the login gate now admitted by DSH's route authentication; earlier alphas and the final release are untested and get retested once released |
-| `0.2.4` and later | Outside the declared range; endpoint signatures may change |
+| `0.3` line (alpha prereleases through rc) | Inside the declared range; `0.3.0-rc.1` passed a real temporary-instance test; later 0.3.x releases are untested individually |
+| `0.4.0` and later | Outside the declared range; endpoint signatures may change |
 
 At install time the DSH version is checked against `engines.dsh` in
-`package.json` (`>=0.2.2-rc.1 <0.2.4-0`), prereleases included; each `0.2.3`
+`package.json` (`>=0.2.2-rc.1 <0.4.0-0`), prereleases included; each DSH
 release carries its own Node.js requirement in DSH's own manifest.
 
 ## Tech Stack
 
-Node.js 24 · DeepSeek Harness `0.2.2` ~ `0.2.3` · Cordis plugin · vanilla
+Node.js 24+ · DeepSeek Harness `0.2.2` ~ `0.3` · Cordis plugin · vanilla
 JavaScript (no build) · markdown-it
 
 The mobile page is a single-page vanilla JS app; it does not load the official
@@ -188,7 +190,7 @@ profile's layer stack:
 
 | Part | Role |
 | --- | --- |
-| `lib/index.js` | Host half: static routes behind the DSH login gate — on 0.2.3 DSH authenticates the route and hands the admitted Peer to the handler; on 0.2.2 the handler falls back to the `connection.admit` check |
+| `lib/index.js` | Host half: static routes behind the DSH login gate — on 0.2.3+ DSH authenticates the route and hands the admitted Peer to the handler; on 0.2.2 the handler falls back to the `connection.admit` check |
 | `lib/html-locale.js` | Host half: picks the first-frame HTML `lang` and title from the saved language cookie when present, otherwise `Accept-Language`, matching the page's own language choice |
 | `client/client.js` | Client half: bounces narrow touch screens (coarse pointer, ≤ 768px) to the mobile page |
 | `mobile/` | The mobile page: a vanilla JS single-page app, no official frontend, no bundler |

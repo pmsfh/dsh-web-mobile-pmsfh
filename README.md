@@ -10,7 +10,7 @@ DeepSeek Harness 的移动端页面插件：移动设备打开主站自动进入
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![topic](https://img.shields.io/badge/topic-dsh--plugin-amber)](https://github.com/topics/dsh-plugin)
 [![npm](https://img.shields.io/npm/v/dsh-web-mobile-pmsfh.svg)](https://www.npmjs.com/package/dsh-web-mobile-pmsfh)
-[![dsh](https://img.shields.io/badge/dsh-0.2.2%20~%200.2.3-5B6EF5)](https://github.com/deepseek-ai/deepseek-harness)
+[![dsh](https://img.shields.io/badge/dsh-0.2.2%20~%200.3-5B6EF5)](https://github.com/deepseek-ai/deepseek-harness)
 
 ## 功能概览
 
@@ -25,7 +25,7 @@ DeepSeek Harness 的移动端页面插件：移动设备打开主站自动进入
 
 ## 快速开始
 
-环境要求：DSH `0.2.2` 至 `0.2.3` 全部版本，含预发布（见「兼容性」）、Node.js ≥ 24；`dsh plugin`
+环境要求：DSH `0.2.2` 至 `0.3` 全部版本，含预发布（见「兼容性」）；DSH 0.3 自身要求 Node.js ≥ 26.13.1，插件本身要求 Node.js ≥ 24；`dsh plugin`
 需要 pnpm，经 corepack 启用或全局安装：
 
 ```bash
@@ -77,13 +77,14 @@ sudo systemctl restart dsh-web
 | --- | --- |
 | `0.2.2` 系列（`0.2.2-rc.1` 至 `0.2.2`） | 已适配，`rc.1` / `rc.2` / `rc.3` / `rc.4` / `rc.5` 实测 |
 | `0.2.3` 系列（alpha 预发布至正式版） | 声明范围内；`0.2.3-alpha.3` 实测通过，登录门改由 DSH 路由鉴权放行；早期 alpha 与正式版未实测，正式版发布后复测 |
-| `0.2.4` 及以后 | 不在声明范围，端点签名可能变动 |
+| `0.3` 系列（alpha 预发布至 rc） | 声明范围内；`0.3.0-rc.1` 已在临时隔离实例实测通过；后续 0.3.x 未逐个实测 |
+| `0.4.0` 及以后 | 不在声明范围，端点签名可能变动 |
 
-安装时按 `package.json` 的 `engines.dsh`（`>=0.2.2-rc.1 <0.2.4-0`）核对 DSH 版本，预发布同样纳入匹配；`0.2.3` 各版本对 Node.js 的要求以 DSH 自身声明为准。
+安装时按 `package.json` 的 `engines.dsh`（`>=0.2.2-rc.1 <0.4.0-0`）核对 DSH 版本，预发布同样纳入匹配；各 DSH 版本对 Node.js 的要求以 DSH 自身声明为准。
 
 ## 技术栈
 
-Node.js 24 · DeepSeek Harness `0.2.2` ~ `0.2.3` · Cordis 插件 · 原生 JavaScript
+Node.js 24+ · DeepSeek Harness `0.2.2` ~ `0.3` · Cordis 插件 · 原生 JavaScript
 （无构建）· markdown-it
 
 移动页是单页原生 JS 应用，不加载官方前端、不走打包器；运行时没有额外依赖，
@@ -118,7 +119,7 @@ dsh-web-mobile-pmsfh/
 
 | 组件 | 职责 |
 | --- | --- |
-| `lib/index.js` | host 侧：注册 `/dsh-web-mobile-pmsfh/` 下的静态路由，全部置于 DSH 登录门之后——0.2.3 由 DSH 路由鉴权放行后再进 handler，0.2.2 回退到 `connection.admit` 校验 |
+| `lib/index.js` | host 侧：注册 `/dsh-web-mobile-pmsfh/` 下的静态路由，全部置于 DSH 登录门之后——0.2.3+ 由 DSH 路由鉴权放行后再进 handler，0.2.2 回退到 `connection.admit` 校验 |
 | `lib/html-locale.js` | host 侧：优先按本机语言 cookie，否则按 `Accept-Language` 选定首帧 HTML 的 `lang` 与标题，与页面自身的语言判定一致 |
 | `client/client.js` | 桌面端注入：把触屏窄屏（coarse pointer 且视口 ≤ 768px）从官方界面跳转过来 |
 | `mobile/` | 独立移动页：原生 JS 单页应用，不加载官方前端、不走打包器 |

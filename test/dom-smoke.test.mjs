@@ -2891,33 +2891,41 @@ test('the folder picker keeps its confirm button at the bottom of the scrolling 
 
 // ── 失败反馈小修包（PR-B：S13/S17/S18/O6/O7/O8） ─────────────────
 
-test('sign-out asks for confirmation before logging out', async (t) => {
+test('sign-out asks for confirmation before sending the logout request', async (t) => {
   const app = createApp()
   t.after(() => app.dom.window.close())
   await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
-  // jsdom 不实现 form.submit()：桩成记录器，顺便验证提交时机。
-  const submits = []
-  app.window.HTMLFormElement.prototype.submit = function () { submits.push(this.getAttribute('action')) }
+  // 登出走同源 fetch POST（原生 form 在 0.3 会带 Origin: null 被 403），记录请求。
+  const real = app.window.fetch.bind(app.window)
+  const logouts = []
+  app.window.fetch = (url, init = {}) => {
+    if (String(url).includes('/auth/logout')) logouts.push({ url: String(url), init })
+    return real(url, init)
+  }
 
   app.document.querySelector('.hd button[aria-label="Settings"]').click()
   await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
   ;[...app.document.querySelectorAll('.sheet .sheet-item')].at(-1).click()
   await waitFor(() => app.document.querySelector('.cs-confirm'))
-  assert.equal(submits.length, 0, 'nothing is submitted before the confirm')
+  assert.equal(logouts.length, 0, 'nothing is sent before the confirm')
   assert.match(app.document.querySelector('.cs-confirm-title').textContent, /Sign out/)
 
-  // 取消：弹层关掉，留在设置面板，依旧没有提交。
+  // 取消：弹层关掉，留在设置面板，依旧没有请求。
   app.document.querySelector('.cs-confirm .btn-ghost').click()
   await waitFor(() => !app.document.querySelector('.cs-confirm'))
   assert.ok(app.document.querySelector('.sheet'), 'the settings sheet stays open on cancel')
-  assert.equal(submits.length, 0)
+  assert.equal(logouts.length, 0)
 
-  // 再来一次并确认：这次才提交登出表单。
+  // 再来一次并确认：这次才发登出请求。
   ;[...app.document.querySelectorAll('.sheet .sheet-item')].at(-1).click()
   await waitFor(() => app.document.querySelector('.cs-confirm'))
   app.document.querySelector('.cs-confirm .btn-primary').click()
-  await waitFor(() => submits.length === 1)
-  assert.match(submits[0], /\/auth\/logout/)
+  await waitFor(() => logouts.length === 1)
+  assert.match(logouts[0].url, /\/auth\/logout\?next=%2Fdsh-web-mobile-pmsfh%2F/)
+  assert.equal(logouts[0].init.method, 'POST')
+  assert.equal(logouts[0].init.credentials, 'same-origin')
+  assert.equal(logouts[0].init.redirect, 'manual')
+  // jsdom 对同地址的 location.replace 静默忽略，整页导航本身留给真实浏览器 e2e 验。
   assert.deepEqual(app.errors, [])
 })
 

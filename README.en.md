@@ -144,7 +144,7 @@ the page is closed and reopened.
 | --- | --- |
 | `0.2.2` line (`0.2.2-rc.1` through `0.2.2`) | Supported; tested on `rc.1`, `rc.2`, `rc.3`, `rc.4`, `rc.5` |
 | `0.2.3` line (alpha prereleases through the final release) | Inside the declared range; `0.2.3-alpha.3` tested, with the login gate now admitted by DSH's route authentication; earlier alphas and the final release are untested and get retested once released |
-| `0.3` line (alpha prereleases through rc) | Inside the declared range; `0.3.0-rc.1` passed a real temporary-instance test; later 0.3.x releases are untested individually |
+| `0.3` line (alpha prereleases through rc) | Inside the declared range; `0.3.0-rc.1` and `0.3.0-rc.2` passed a real temporary-instance test; later 0.3.x releases are untested individually |
 | `0.4.0` and later | Outside the declared range; endpoint signatures may change |
 
 At install time the DSH version is checked against `engines.dsh` in
@@ -190,7 +190,7 @@ profile's layer stack:
 
 | Part | Role |
 | --- | --- |
-| `lib/index.js` | Host half: static routes behind the DSH login gate — on 0.2.3+ DSH authenticates the route and hands the admitted Peer to the handler; on 0.2.2 the handler falls back to the `connection.admit` check |
+| `lib/index.js` | Host half: static routes behind the DSH login gate — on 0.2.3+ DSH authenticates the route and hands the admitted Peer to the handler (top-level navigations to the page entries are handed to the login gate's guard, which 302s to the login page); on 0.2.2 the handler falls back to the `connection.admit` check |
 | `lib/html-locale.js` | Host half: picks the first-frame HTML `lang` and title from the saved language cookie when present, otherwise `Accept-Language`, matching the page's own language choice |
 | `client/client.js` | Client half: bounces narrow touch screens (coarse pointer, ≤ 768px) to the mobile page |
 | `mobile/` | The mobile page: a vanilla JS single-page app, no official frontend, no bundler |

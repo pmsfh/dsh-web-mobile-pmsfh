@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { apply, serveAsset } from '../lib/index.js'
 
 // admitImpl 缺省给 { peer }：DSH 0.2.2 的 connection.admit 放行时就是这个形态。
-function createHarness(admitImpl = () => ({ peer: {} }), ctxExtra = {}) {
+function createHarness(admitImpl = () => ({ peer: {} }), ctxExtra = {}, gate = undefined) {
   const routes = new Map()
   /** @type {{ path: string, auth?: string }[]} */
   const specs = []
@@ -26,7 +26,9 @@ function createHarness(admitImpl = () => ({ peer: {} }), ctxExtra = {}) {
       return fn()
     },
     get(name) {
-      return name === 'connection' ? { admit: admitImpl } : undefined
+      if (name === 'connection') return { admit: admitImpl }
+      if (name === 'auth') return gate
+      return undefined
     },
     logger: { warn(message) { warnings.push(String(message)) } },
     ...ctxExtra,
@@ -99,7 +101,42 @@ test('a rejection the host could not verify is answered in the host\'s own words
 test('every route spells out the login gate instead of relying on the host default', () => {
   const { specs } = createHarness()
   assert.equal(specs.length, 6)
-  for (const spec of specs) assert.equal(spec.auth, 'required', `${spec.path} auth`)
+  const pageEntries = ['/dsh-web-mobile-pmsfh', '/dsh-web-mobile-pmsfh/']
+  for (const spec of specs) {
+    if (pageEntries.includes(spec.path)) assert.equal(typeof spec.auth, 'function', `${spec.path} auth`)
+    else assert.equal(spec.auth, 'required', `${spec.path} auth`)
+  }
+})
+
+test('page entries let a mounted login gate redirect unauthenticated navigations', () => {
+  // DSH 0.3 路由级鉴权：required 会在宿主层直接 401，门禁守卫轮不到。顶层导航
+  // 降级 anonymous 后，宿主把请求交给门禁包住的 handler，由门禁 302 到登录页。
+  const gate = { gate: { decide: () => ({ deny: { redirect: '/auth/login' } }) } }
+  const { specs } = createHarness(undefined, {}, gate)
+  const nav = { headers: { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' } }
+  const pageEntries = ['/dsh-web-mobile-pmsfh', '/dsh-web-mobile-pmsfh/']
+  for (const path of pageEntries) {
+    const spec = specs.find((s) => s.path === path)
+    assert.equal(spec.auth(nav), 'anonymous', path)
+    assert.equal(spec.auth({ headers: { 'sec-fetch-mode': 'navigate' } }), 'anonymous', `${path} mode only`)
+    assert.equal(spec.auth({ headers: { 'sec-fetch-dest': 'document' } }), 'anonymous', `${path} dest only`)
+    // 子资源、fetch、curl 与上传都不是导航，维持 required。
+    assert.equal(spec.auth({ headers: {} }), 'required', `${path} no headers`)
+    assert.equal(spec.auth({ headers: { 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'empty' } }), 'required', `${path} cors`)
+  }
+  for (const spec of specs.filter((s) => !pageEntries.includes(s.path))) {
+    assert.equal(spec.auth, 'required', `${spec.path} stays required`)
+  }
+})
+
+test('page entries keep required without a login gate', () => {
+  // 没有门禁（或 auth 服务不是已知形状）时不能把页面入口降级成匿名。
+  const nav = { headers: { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' } }
+  for (const gate of [undefined, {}, { gate: {} }, { gate: { decide: 'not a function' } }]) {
+    const { specs } = createHarness(undefined, {}, gate)
+    const spec = specs.find((s) => s.path === '/dsh-web-mobile-pmsfh/')
+    assert.equal(spec.auth(nav), 'required')
+  }
 })
 
 test('a host-admitted Peer skips the manual admission check on every route', async () => {
@@ -124,6 +161,25 @@ test('a host-admitted Peer skips the manual admission check on every route', asy
   assert.equal(post.status, 405)
   assert.equal(post.headers.allow, 'GET, HEAD')
   assert.equal(post.body, 'method not allowed')
+  assert.equal(admitCalls, 0)
+})
+
+test('with a mounted login gate the guarded handler serves the page without a Peer', async () => {
+  // 门禁存在时顶层导航被 pageAuth 降级为 anonymous：宿主不认证也不传 Peer，
+  // 但请求已经过门禁守卫（未登录会被 302）。此时不能再调 connection.admit：
+  // 0.3 上未注入 connection.authentication 会抛错，把页面打成 503。
+  const gate = { gate: { decide: () => 'allow' } }
+  let admitCalls = 0
+  const { routes } = createHarness(() => {
+    admitCalls++
+    throw new Error('cannot get property "connection.authentication" without inject')
+  }, {}, gate)
+  const page = await call(handlerOf(routes, '/dsh-web-mobile-pmsfh/'))
+  assert.equal(page.status, 200)
+  assert.match(page.body, /<html lang="/)
+  const bare = await call(handlerOf(routes, '/dsh-web-mobile-pmsfh'))
+  assert.equal(bare.status, 302)
+  assert.equal(bare.headers.location, '/dsh-web-mobile-pmsfh/')
   assert.equal(admitCalls, 0)
 })
 

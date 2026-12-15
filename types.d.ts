@@ -462,10 +462,13 @@ export interface RouteSpec {
   path: string
   /**
    * `'required'` asks DSH 0.2.3+ to authenticate the route before dispatch;
-   * 0.2.2 has no such field and stores the spec untouched. Spelled out on
-   * every plugin route so the gate does not depend on the host's default.
+   * 0.2.2 has no such field and stores the spec untouched. From DSH 0.2.3 the
+   * host also accepts a per-request rule function; the HTML entry routes use
+   * one so a top-level navigation can be admitted to the login gate's guard
+   * (see pageAuth in lib/index.js). Spelled out on every plugin route so the
+   * gate does not depend on the host's default.
    */
-  auth?: 'required'
+  auth?: 'anonymous' | 'required' | 'deny' | ((request: { headers?: Record<string, unknown> }) => 'anonymous' | 'required' | 'deny')
   /**
    * DSH 0.2.3+ authenticates an `auth: 'required'` route before dispatch and
    * passes the admitted Peer as the third argument; 0.2.2 calls (req, res) only.

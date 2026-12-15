@@ -1372,12 +1372,16 @@
       // 登出丢掉的是整个会话上下文，误触不可逆：先过确认弹层（复用确认框管线，
       // 与删除工作区同款），取消则留在设置面板。确认后再提交。
       confirmDialog(T.logoutTitle, T.logoutDesc, T.logout, function () {
-        // gate 的 /auth/logout 只接受 POST：用原生 form 提交，零 JS 依赖。
-        var f = document.createElement('form')
-        f.method = 'POST'
-        f.action = '/auth/logout?next=' + encodeURIComponent('/dsh-web-mobile-pmsfh/')
-        document.body.appendChild(f)
-        f.submit()
+        // 不能用原生 form POST：本页带 Referrer-Policy: no-referrer，Chrome 对这种页面
+        // 的表单提交会发 Origin: null，DSH 0.3 的来源检查把它当跨站请求直接 403，退出
+        // 就静默失效（0.2.2 由门禁外层处理，没有这层检查）。同源 fetch 照带 cookie，
+        // 登出后整页导航回入口：未登录时门禁 302 到登录页。
+        var next = '/dsh-web-mobile-pmsfh/'
+        fetch('/auth/logout?next=' + encodeURIComponent(next), {
+          method: 'POST',
+          credentials: 'same-origin',
+          redirect: 'manual',
+        }).catch(function () {}).then(function () { location.replace(next) })
       })
     })
     sheet.appendChild(out)

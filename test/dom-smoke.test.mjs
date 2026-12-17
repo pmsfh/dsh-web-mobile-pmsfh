@@ -4183,7 +4183,7 @@ test('a late effort reply does not close a sheet the user opened meanwhile', asy
 
 // ── 二轮 review 区 6（#40）：vendor 14.3.3 升级后的载荷矩阵固化与渲染耗时护栏 ────
 
-test('the 20-payload matrix renders inert: no script, no on*, whitelisted hrefs, external links carry target/rel', async (t) => {
+test('the payload matrix renders inert: no script, no on*, whitelisted hrefs, external links carry target/rel', async (t) => {
   const app = createApp()
   t.after(() => app.dom.window.close())
   await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
@@ -4198,6 +4198,8 @@ test('the 20-payload matrix renders inert: no script, no on*, whitelisted hrefs,
     'upper [x](' + J.toUpperCase() + ':alert(1))',
     'img data ![x](data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=)',
     'img js ![x](' + J + ':alert(1))',
+    // validateLink 放行 mailto:，非 http(s) 图片靠 image 渲染规则返回空串拦下
+    'img mailto ![m](mailto:x@y.example)',
     'proto relative [x](//evil.example/x)',
     'no slash [x](https:evil.example)',
     'entity [x](&#106;avascript:alert(1))',
@@ -4238,7 +4240,7 @@ test('the 20-payload matrix renders inert: no script, no on*, whitelisted hrefs,
   // 在这里钉死）。
   assert.ok(mds.some((b) => b.querySelector('a')), 'at least one link renders across the payloads')
   assert.ok(mds.some((b) => b.querySelector('a[href="https://evil.example/x.png"]')), 'remote image degrades to a plain link')
-  assert.ok(!mds.some((b) => b.querySelector('img')), 'no raw img renders: validateLink rejects non-http(s) sources')
+  assert.ok(!mds.some((b) => b.querySelector('img')), 'no raw img renders: non-http(s) images are dropped')
   assert.equal(app.window.__x, undefined, 'no handler ever ran')
   assert.deepEqual(app.errors.filter((e) => !String(e).includes('[md]')), [])
 })

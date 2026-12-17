@@ -4484,6 +4484,96 @@ test('injected context before the turn boundary does not break the tail scan', a
   assert.deepEqual(app.errors, [])
 })
 
+// 0.2.2 起 session/follow 快照头是 SessionHeader（version/id/createdAt/cwd/
+// isSeeded/agentPreset），不含 running/status；运行态要从 session/state 补。
+const REAL_SNAPSHOT_HEADER = (id) => ({ version: 4, id, createdAt: 1700000000000, cwd: '/w1', isSeeded: false, agentPreset: 'standard' })
+const sendLabel = (app) => app.document.querySelector('.c-send').getAttribute('aria-label')
+
+test('a snapshot header without running adopts the host running state from session/state', async (t) => {
+  const app = createApp({ rpc: { '/api/session/state': () => ({ running: true }) } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app, 's2')
+  app.ws.emit('sf-s2', {
+    type: 'snapshot', header: REAL_SNAPSHOT_HEADER('s2'), cursor: 10, hasMore: false,
+    projections: { values: {} }, records: [],
+  })
+  await waitFor(() => sendLabel(app) === 'Stop')
+  assert.ok(app.document.querySelector('.thinking'), 'a running session with no assistant output shows the thinking placeholder')
+  const probe = app.calls.find((c) => c.path.endsWith('/api/session/state'))
+  assert.ok(probe, 'session/state is queried after the snapshot')
+  assert.equal(probe.body.method, 'session/state')
+  assert.equal(probe.body.payload.args.request.sessionId, 's2')
+  assert.deepEqual(app.errors, [])
+})
+
+test('a reconnect snapshot corrects a stale running state when the host reports idle', async (t) => {
+  const app = createApp({ rpc: { '/api/session/state': () => ({ running: false }) } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app, 's2')
+  const snapshot = { type: 'snapshot', header: REAL_SNAPSHOT_HEADER('s2'), cursor: 10, hasMore: false, projections: { values: {} }, records: [] }
+  app.ws.emit('sf-s2', snapshot)
+  await waitFor(() => sendLabel(app) === 'Send')
+  app.window.__dshwm.dispatch('session/event', { sessionId: 's2', event: { seq: 11, type: 'turn/start', time: 1, data: {} } })
+  await waitFor(() => sendLabel(app) === 'Stop')
+  app.ws.emit('sf-s2', snapshot)
+  await waitFor(() => sendLabel(app) === 'Send')
+  assert.equal(app.document.querySelector('.thinking'), null, 'the idle state drops the thinking placeholder')
+  assert.deepEqual(app.errors, [])
+})
+
+test('a late session/state reply cannot override a newer turn/end', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app, 's2')
+  const baseFetch = app.window.fetch
+  let release = null
+  app.window.fetch = (url, init) => {
+    if (String(url).endsWith('/api/session/state')) {
+      return new Promise((resolve) => {
+        release = () => resolve({
+          ok: true, status: 200, headers: { get: () => null },
+          json: async () => ({ result: { ok: true, value: { running: true } } }),
+        })
+      })
+    }
+    return baseFetch(url, init)
+  }
+  app.ws.emit('sf-s2', { type: 'snapshot', header: REAL_SNAPSHOT_HEADER('s2'), cursor: 10, hasMore: false, projections: { values: {} }, records: [] })
+  await waitFor(() => release !== null)
+  assert.equal(sendLabel(app), 'Send', 'the snapshot starts idle while the state reply is pending')
+  app.window.__dshwm.dispatch('session/event', { sessionId: 's2', event: { seq: 11, type: 'turn/start', time: 1, data: {} } })
+  await waitFor(() => sendLabel(app) === 'Stop')
+  app.window.__dshwm.dispatch('session/event', { sessionId: 's2', event: { seq: 12, type: 'turn/end', time: 2, data: {} } })
+  await waitFor(() => sendLabel(app) === 'Send')
+  release()
+  await sleep(40)
+  assert.equal(sendLabel(app), 'Send', 'the stale running:true reply is ignored')
+  assert.equal(app.document.querySelector('.thinking'), null)
+  assert.deepEqual(app.errors, [])
+})
+
+test('api-session/status drives the open chat composer and ignores other sessions', async (t) => {
+  const app = createApp({ rpc: { '/api/session/state': () => ({ running: false }) } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app, 's2')
+  app.ws.emit('sf-s2', { type: 'snapshot', header: REAL_SNAPSHOT_HEADER('s2'), cursor: 10, hasMore: false, projections: { values: {} }, records: [] })
+  await waitFor(() => sendLabel(app) === 'Send')
+  app.ws.emit('ev', { type: 'emit', event: 'api-session/status', args: ['s2', true] })
+  await waitFor(() => sendLabel(app) === 'Stop')
+  assert.ok(app.document.querySelector('.thinking'))
+  app.ws.emit('ev', { type: 'emit', event: 'api-session/status', args: ['s1', false] })
+  await sleep(30)
+  assert.equal(sendLabel(app), 'Stop', 'another session status leaves the open chat alone')
+  app.ws.emit('ev', { type: 'emit', event: 'api-session/status', args: ['s2', false] })
+  await waitFor(() => sendLabel(app) === 'Send')
+  assert.equal(app.document.querySelector('.thinking'), null)
+  assert.deepEqual(app.errors, [])
+})
+
 test('picking Full access runs the acknowledge gate and only applies the preset after Enable', async (t) => {
   const app = createApp({ rpc: { '/api/directoryPicker/list': () => DIR_LIST } })
   t.after(() => app.dom.window.close())

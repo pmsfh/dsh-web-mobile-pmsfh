@@ -258,6 +258,8 @@ export interface ChatState {
   projections: Projections | null
   baseSeq: number | null
   running: boolean
+  /** 运行态请求令牌：每次本地写入或发起 session/state 读取时递增，迟到的回包据此作废。 */
+  runningSeq?: number
   steps: Record<string, StepState>
   cards: Record<string, ToolCardState>
   lastAnchor: number | null

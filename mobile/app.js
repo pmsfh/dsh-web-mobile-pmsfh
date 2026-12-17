@@ -539,6 +539,7 @@
       'session.cancel': ['session/cancel', wrapReq],
       'session.selectModel': ['session/selectModel', wrapReq],
       'session.page': ['session/page', wrapReq],
+      'session.state': ['session/state', wrapReq],
       'workspace.create': ['workspace/create', wrapReq],
       'workspace.rename': ['workspace/rename', wrapReq],
       'workspace.delete': ['workspace/delete', wrapReq],
@@ -902,8 +903,10 @@
         var first = chat.events[0] && chat.events[0].event
         chat.baseSeq = first && typeof first.seq === 'number' ? first.seq : null
       }
-      chat.running = runningOfHeader(v.header)
+      var headerRunning = runningOfHeader(v.header)
+      if (headerRunning !== undefined) chat.running = headerRunning
       onChatSnapshot()
+      refreshChatRunning(sid)
       return
     }
     if (v.type === 'event') {
@@ -912,9 +915,50 @@
       return
     }
   }
-  /** @param {FollowHeader} [h] @returns {boolean} */
+  /**
+   * 快照头的运行态（旧宿主字段）。0.2.2 起快照头是 SessionHeader，只有
+   * version/id/createdAt/cwd/isSeeded 这类身份字段，没有 running/status——
+   * 此时返回 undefined：保留现有运行态，再由 refreshChatRunning() 向宿主
+   * 读一次真实状态，避免把运行中的会话画成空闲。
+   * @param {FollowHeader} [h] @returns {boolean | undefined}
+   */
   function runningOfHeader(h) {
-    return !!(h && (h.running === true || h.status === 'running'))
+    if (!h) return undefined
+    if (h.running === true) return true
+    if (h.status === 'running') return true
+    if (h.running === false) return false
+    if (typeof h.status === 'string') return false
+    return undefined
+  }
+
+  /**
+   * 向宿主读一次被动状态（session/state，0.2.2-rc.1 起均有），校正当前会话
+   * 的运行态。快照不带运行态时靠它；带令牌，迟到的回包不得覆盖期间到达的
+   * turn/start、turn/end 或 api-session/status。
+   * @param {string} sid
+   */
+  function refreshChatRunning(/** @type {string} */ sid) {
+    var me = chat
+    if (!me || me.id !== sid) return
+    var token = (me.runningSeq = (me.runningSeq || 0) + 1)
+    Rpc.rpc('session.state', { sessionId: sid }).then(function (/** @type {any} */ v) {
+      if (!chat || chat !== me || chat.runningSeq !== token) return
+      if (!v || typeof v.running !== 'boolean') return
+      applyChatRunning(v.running)
+    }).catch(function (e) { console.error('[state]', e) })
+  }
+
+  /**
+   * 写入当前会话运行态并重画输入区（含思考占位）。每次调用都推进令牌，
+   * 让在途的 session/state 回包作废。
+   * @param {boolean} running
+   */
+  function applyChatRunning(/** @type {boolean} */ running) {
+    if (!chat) return
+    chat.runningSeq = (chat.runningSeq || 0) + 1
+    if (chat.running === running) return
+    chat.running = running
+    paintComposer()
   }
 
   // 【传输层】工作区基线与增量帧
@@ -3395,16 +3439,16 @@
         // #47-2: 历史里的回合边界不重放实时态——running 与输入区按钮是
         // 尾部真实状态，旧历史的 turn/* 不得改写。
         if (!chat.replaying) {
-          chat.running = true
           // S10: 新回合从零起算——上一回合的助手消息不再压制占位。
           chat.sawAssistantThisTurn = false
+          applyChatRunning(true)
           paintComposer()
         }
         break
       }
       case 'turn/end': {
         if (!chat.replaying) {
-          chat.running = false
+          applyChatRunning(false)
           paintComposer()
         }
         break
@@ -5202,7 +5246,15 @@
     scheduleRefresh()
   })
   onMux('api-session/activity', scheduleRefresh)
-  onMux('api-session/status', scheduleRefresh)
+  // 运行态变化（turn 起止等）的权威信号：列表页照旧去抖刷新；会话页直接把
+  // 当前会话的输入区与思考占位切到运行/空闲（args = [sessionId, running]）。
+  onMux('api-session/status', function (/** @type {any} */ args) {
+    var id = args && args[0]
+    var running = !!(args && args[1])
+    if (typeof id === 'string' && state.byId[id]) state.byId[id].running = running
+    if (chat && chat.id === id && state.view === 'chat') applyChatRunning(running)
+    scheduleRefresh()
+  })
 
   // 【交互层】页内路由与返回
   // ── routing ─────────────────────────────────────────────────

@@ -83,6 +83,7 @@ function installStubHost(config) {
     let value = {}
     if (u.endsWith('/api/session/list')) value = { items: config.sessions }
     else if (u.endsWith('/api/models/catalog')) value = { groups: [] }
+    else if (u.endsWith('/api/session/state')) value = { cursor: 0, active: true, running: false, queue: null, pendingInput: [] }
     // #47: session.page 分页桩——config.pageAll 是全量 records、config.pageCursor
     // 是快照切点；addInitScript 的 config 走 JSON 序列化，函数传不进页面，
     // 切片逻辑在页面内按 beforeSeq 完成（每页 20 条，返回 beforeSeq 之前的一段）。
@@ -145,7 +146,7 @@ function installStubHost(config) {
         const records = snap.records || []
         setTimeout(() => this.emit(frame.streamId, {
           type: 'snapshot',
-          header: { running: false },
+          header: { version: 4, id: id || 's1', createdAt: Date.now(), cwd: '/w1', isSeeded: false, agentPreset: 'standard' },
           cursor: typeof snap.cursor === 'number' ? snap.cursor : records.length,
           hasMore: !!snap.hasMore,
           projections: { values: {} },
@@ -359,6 +360,16 @@ async function runCase(browser, base, { label, viewport, scheme, empty = false }
     })
     check(`${label} markdown 链接下划线`, mdProbe.deco === 'underline', mdProbe.deco || '(no link)')
     check(`${label} 会话地标与 log`, mdProbe.chatMain === 'main' && mdProbe.logRole === 'log' && mdProbe.logLive === 'off' && mdProbe.composerRole === 'region' && !!mdProbe.composerLabel, JSON.stringify(mdProbe))
+
+    // 运行态：api-session/status 事件在会话页直接切输入区（快照头不带 running）。
+    await page.evaluate(() => window.__stub.ws.emit('ev', { type: 'emit', event: 'api-session/status', args: ['s1', true] }))
+    await page.waitForFunction(() => document.querySelector('.c-send') && document.querySelector('.c-send').getAttribute('aria-label') === '停止', null, { timeout: 5000 }).catch(() => {})
+    const runningLabel = await page.locator('.c-send').getAttribute('aria-label')
+    check(`${label} 运行态事件`, runningLabel === '停止', runningLabel)
+    await page.evaluate(() => window.__stub.ws.emit('ev', { type: 'emit', event: 'api-session/status', args: ['s1', false] }))
+    await page.waitForFunction(() => document.querySelector('.c-send') && document.querySelector('.c-send').getAttribute('aria-label') === '发送', null, { timeout: 5000 }).catch(() => {})
+    const idleLabel = await page.locator('.c-send').getAttribute('aria-label')
+    check(`${label} 空闲态事件`, idleLabel === '发送', idleLabel)
 
     // 代码块一键复制：真实浏览器里量触控高度、点一下进剪贴板、按钮给反馈。
     const codeBtn = page.locator('.msg.assistant .md .md-code-copy').first()

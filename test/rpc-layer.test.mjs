@@ -84,6 +84,7 @@ test('the endpoint table keeps its wire names', () => {
     'session.cancel': 'session/cancel',
     'session.selectModel': 'session/selectModel',
     'session.page': 'session/page',
+    'session.state': 'session/state',
     'workspace.create': 'workspace/create',
     'workspace.rename': 'workspace/rename',
     'workspace.delete': 'workspace/delete',

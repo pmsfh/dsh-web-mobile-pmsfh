@@ -65,6 +65,13 @@ const SNAPSHOTS = {
       time: NOW - 30000,
       data: { turn: 1, step: 1, message: { content: [{ type: 'text', text: 'prior answer: [ok](https://example.com)' }] } },
     },
+  }, {
+    event: {
+      seq: 2,
+      type: 'assistant/message',
+      time: NOW - 20000,
+      data: { turn: 2, step: 1, message: { content: [{ type: 'text', text: '```js\nconsole.log(1)\n```' }] } },
+    },
   }],
 }
 
@@ -217,6 +224,7 @@ async function runCase(browser, base, { label, viewport, scheme, empty = false }
     colorScheme: scheme,
     deviceScaleFactor: 2,
     locale: 'zh-CN',
+    permissions: ['clipboard-read', 'clipboard-write'],
   })
   const page = await context.newPage()
   page.setDefaultTimeout(10000)
@@ -351,6 +359,24 @@ async function runCase(browser, base, { label, viewport, scheme, empty = false }
     })
     check(`${label} markdown 链接下划线`, mdProbe.deco === 'underline', mdProbe.deco || '(no link)')
     check(`${label} 会话地标与 log`, mdProbe.chatMain === 'main' && mdProbe.logRole === 'log' && mdProbe.logLive === 'off' && mdProbe.composerRole === 'region' && !!mdProbe.composerLabel, JSON.stringify(mdProbe))
+
+    // 代码块一键复制：真实浏览器里量触控高度、点一下进剪贴板、按钮给反馈。
+    const codeBtn = page.locator('.msg.assistant .md .md-code-copy').first()
+    if (await codeBtn.count() === 0) {
+      check(`${label} 代码块复制钮`, false, 'missing')
+    } else {
+      const geo = await codeBtn.evaluate((node) => {
+        const r = node.getBoundingClientRect()
+        return { w: r.width, h: r.height, text: node.textContent, lang: node.closest('.md-code').querySelector('.md-code-lang').textContent }
+      })
+      check(`${label} 代码块复制钮`, geo.w >= 43.5 && geo.h >= 43.5, `${geo.w.toFixed(1)}×${geo.h.toFixed(1)} ${geo.lang} ${geo.text}`)
+      await codeBtn.click()
+      let clip = null
+      try { clip = await page.evaluate(() => navigator.clipboard.readText()) } catch (err) { clip = `error: ${err.message}` }
+      check(`${label} 代码块复制内容`, clip === 'console.log(1)\n', JSON.stringify(clip))
+      const afterCopy = await codeBtn.textContent()
+      check(`${label} 代码块复制反馈`, afterCopy === '已复制', afterCopy)
+    }
 
     const attachIcon = await page.evaluate(() => {
       const node = document.querySelector('.c-attach svg')

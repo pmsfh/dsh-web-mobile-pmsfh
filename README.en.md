@@ -39,8 +39,8 @@ official code.
   risk tone and requires a risk confirmation, and a disabled create button
   states why); with no workspace only the workspace path is offered
 - **Conversations**: streaming output, collapsible reasoning, a notice when
-  context is compacted; markdown and code block rendering, stop while
-  generating, paginated history as you scroll up,
+  context is compacted; markdown and code block rendering with one-tap copy
+  for code blocks, stop while generating, paginated history as you scroll up,
   stick to the bottom with a one-tap return; the empty-conversation note sits
   centered in the message area
 - **Attachments**: pick files on the device, upload for a receipt, and send them

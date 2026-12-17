@@ -629,6 +629,48 @@ html, body {
   line-height: 1.5;
   overflow-wrap: normal;
 }
+/* 代码块一键复制：代码块外层 .md-code 承担圆角与底色，上方标题行放语言名与
+   复制按钮；pre 本身去掉外边距与圆角，保留横向滚动。 */
+.md-code {
+  margin: 8px 0;
+  border-radius: 10px;
+  background: rgba(127, 127, 127, 0.12);
+  overflow: hidden;
+}
+.md-code-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-left: 12px;
+}
+.md-code-lang {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text3);
+}
+.md-code-copy {
+  flex: none;
+  min-height: 44px;
+  min-width: 72px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 14px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.md-code-copy:active { opacity: 0.6; }
+.md-code pre {
+  margin: 0;
+  border-radius: 0;
+  background: transparent;
+}
 .md blockquote {
   margin: 6px 0;
   padding: 2px 10px;

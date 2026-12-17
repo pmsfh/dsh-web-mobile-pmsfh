@@ -135,6 +135,10 @@
       thinking: '思考过程',
       thinkingLive: '思考中…',
       stopped: '已停止',
+      codeCopy: '复制',
+      codeCopied: '已复制',
+      codeCopyAria: '复制代码',
+      codeLabel: '代码',
       compacted: '— 上下文已压缩 —',
       placeholder: '给智能体发消息',
       send: '发送',
@@ -302,6 +306,10 @@
       thinking: 'Thinking',
       thinkingLive: 'Thinking…',
       stopped: 'stopped',
+      codeCopy: 'Copy',
+      codeCopied: 'Copied',
+      codeCopyAria: 'Copy code',
+      codeLabel: 'Code',
       compacted: '— context compacted —',
       placeholder: 'Message the agent',
       send: 'Send',
@@ -456,6 +464,28 @@
         }
         return self.renderToken(tokens, idx, options)
       }
+      // 代码块一键复制：移动页没有桌面端的代码块工具栏，给每个围栏代码块与
+      // 缩进代码块加一条标题行（语言名 + 复制按钮）。按默认规则渲染后整块包进
+      // .md-code；点击由 chat.box 上的事件委托处理，流式重绘 innerHTML 后
+      // 不需要重新绑定。语言名来自围栏 info 首词，必须转义后再进 HTML。
+      var wrapCodeRule = function (/** @type {any} */ base, /** @type {any} */ langOf) {
+        return function (/** @type {any} */ tokens, /** @type {any} */ idx, /** @type {any} */ options, /** @type {any} */ env, /** @type {any} */ self) {
+          var out = base(tokens, idx, options, env, self)
+          var lang = md.utils.escapeHtml(String(langOf(tokens[idx]) || ''))
+          return '<div class="md-code">' +
+            '<div class="md-code-bar">' +
+            '<span class="md-code-lang">' + lang + '</span>' +
+            '<button class="md-code-copy" type="button" aria-label="' + md.utils.escapeHtml(T.codeCopyAria) + '">' + md.utils.escapeHtml(T.codeCopy) + '</button>' +
+            '</div>' +
+            out.replace(/\n$/, '') +
+            '</div>\n'
+        }
+      }
+      md.renderer.rules.fence = wrapCodeRule(md.renderer.rules.fence, function (/** @type {any} */ token) {
+        var info = String(token.info || '').trim().split(/\s+/)[0]
+        return info || T.codeLabel
+      })
+      md.renderer.rules.code_block = wrapCodeRule(md.renderer.rules.code_block, function () { return T.codeLabel })
     }
   } catch (e) {
     console.error('[md init]', e)
@@ -3633,6 +3663,7 @@
     chat.log.setAttribute('aria-live', 'off')
     chat.box.appendChild(chat.log)
     chat.box.addEventListener('scroll', onChatScroll, { passive: true })
+    chat.box.addEventListener('click', onChatClick)
     app.appendChild(chat.box)
     chat.stick = true
     chat.ignoreScrollUntil = 0
@@ -4960,9 +4991,39 @@
     }
   }
 
-  /** @param {string} text */
-  function copyText(text) {
-    var done = function () { toast(T.apCopied) }
+  /**
+   * 消息区点击委托：代码块复制按钮在每次流式重绘时都会重建，所以监听器挂在
+   * 不随重绘变化的 chat.box 上，按最近的 .md-code 取代码文本。
+   * @param {any} ev
+   */
+  function onChatClick(ev) {
+    var target = ev && ev.target
+    var btn = target && target.closest ? target.closest('.md-code-copy') : null
+    if (!btn) return
+    var block = btn.closest('.md-code')
+    var code = block && block.querySelector('pre code')
+    if (!code) return
+    copyText(code.textContent, function () { flashCopied(btn) })
+  }
+
+  /** @type {WeakMap<object, any>} */
+  var copiedTimers = new WeakMap()
+  /** 复制成功后按钮短暂显示「已复制」，再回到「复制」。 @param {any} btn */
+  function flashCopied(btn) {
+    var prev = copiedTimers.get(btn)
+    if (prev) clearTimeout(prev)
+    btn.textContent = T.codeCopied
+    btn.setAttribute('aria-label', T.codeCopied)
+    copiedTimers.set(btn, setTimeout(function () {
+      copiedTimers.delete(btn)
+      btn.textContent = T.codeCopy
+      btn.setAttribute('aria-label', T.codeCopyAria)
+    }, 1600))
+  }
+
+  /** @param {string} text @param {() => void} [onDone] */
+  function copyText(text, onDone) {
+    var done = function () { toast(T.apCopied); if (onDone) onDone() }
     var fail = function () { toast(T.apCopyFail) }
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).then(done, function () { legacyCopy(text) ? done() : fail() })

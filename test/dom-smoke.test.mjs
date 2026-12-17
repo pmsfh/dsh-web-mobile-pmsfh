@@ -1699,6 +1699,96 @@ test('markdown keeps raw HTML, javascript: and data: links inert', async (t) => 
   assert.deepEqual(app.errors, [])
 })
 
+test('code blocks get a language label and a one-tap copy button', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  const copied = []
+  Object.defineProperty(app.window.navigator, 'clipboard', {
+    value: { writeText: (text) => { copied.push(text); return Promise.resolve() } },
+    configurable: true,
+  })
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  const payload = [
+    '```js',
+    'const a = 1 < 2',
+    'console.log("hi")',
+    '```',
+    '',
+    '    indented code',
+    '',
+    '```',
+    'plain fence',
+    '```',
+    '',
+    '```<img src=x onerror="window.__codeX=1">',
+    'evil info',
+    '```',
+  ].join('\n')
+  emitSnapshot(app, [
+    { event: { seq: 1, type: 'assistant/message', time: Date.now(), data: { turn: 1, step: 1, message: { content: [{ type: 'text', text: payload }] } } } },
+  ])
+  await waitFor(() => app.document.querySelectorAll('.msg.assistant .md .md-code').length === 4)
+  const blocks = [...app.document.querySelectorAll('.msg.assistant .md .md-code')]
+  assert.deepEqual(
+    blocks.map((b) => b.querySelector('.md-code-lang').textContent),
+    ['js', 'Code', 'Code', '<img'],
+    'language label: fence info head, or the generic label when absent',
+  )
+  const btn = blocks[0].querySelector('.md-code-copy')
+  assert.ok(btn, 'copy button rendered')
+  assert.equal(btn.getAttribute('type'), 'button')
+  assert.equal(btn.getAttribute('aria-label'), 'Copy code')
+  assert.equal(btn.textContent, 'Copy')
+  btn.click()
+  await waitFor(() => copied.length === 1)
+  assert.equal(copied[0], 'const a = 1 < 2\nconsole.log("hi")\n', 'copies the exact code text')
+  assert.equal(btn.textContent, 'Copied')
+  assert.equal(btn.getAttribute('aria-label'), 'Copied')
+  assert.equal(app.document.querySelector('.mtoast').textContent, 'Copied')
+  assert.equal(app.document.querySelectorAll('.msg.assistant .md img').length, 0, 'fence info stays text, never HTML')
+  assert.equal(app.window.__codeX, undefined)
+  assert.deepEqual(app.errors, [])
+})
+
+test('a streaming code block can be copied before the turn ends, in the chosen language', async (t) => {
+  const T0 = 1700000000000
+  const app = createApp({ storage: { 'dsh-web-mobile-pmsfh:lang': 'zh' } })
+  t.after(() => app.dom.window.close())
+  const copied = []
+  Object.defineProperty(app.window.navigator, 'clipboard', {
+    value: { writeText: (text) => { copied.push(text); return Promise.resolve() } },
+    configurable: true,
+  })
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  emitSnapshot(app, [])
+  const send = (seq, type, data) => app.window.__dshwm.dispatch(
+    'session/event',
+    { sessionId: 's1', event: { seq, type, time: T0, data } },
+  )
+  send(20, 'turn/start', {})
+  send(21, 'assistant/chunk', { turn: 1, step: 1, chunk: { index: 0, type: 'text-delta', text: '```\n实时输出\n```\n' } })
+  await waitFor(() => app.document.querySelector('.msg.assistant.live .md-code-copy'))
+  const liveBtn = app.document.querySelector('.msg.assistant.live .md-code-copy')
+  assert.equal(liveBtn.getAttribute('aria-label'), '复制代码')
+  assert.equal(liveBtn.textContent, '复制')
+  liveBtn.click()
+  await waitFor(() => copied.length === 1)
+  assert.equal(copied[0], '实时输出\n')
+  assert.equal(liveBtn.textContent, '已复制')
+  // 定稿后正文重绘，复制按钮仍可用（事件委托挂在不重绘的 chat.box 上）。
+  send(22, 'assistant/message', { turn: 1, step: 1, message: { content: [{ type: 'text', text: '```\n最终输出\n```' }] } })
+  await waitFor(() => !app.document.querySelector('.msg.assistant.live'))
+  const finalBtn = app.document.querySelector('.msg.assistant .md-code-copy')
+  assert.ok(finalBtn, 'finalized code block keeps its copy button')
+  assert.equal(finalBtn.textContent, '复制')
+  finalBtn.click()
+  await waitFor(() => copied.length === 2)
+  assert.equal(copied[1], '最终输出\n')
+  assert.deepEqual(app.errors, [])
+})
+
 // ── 字号与字体（设置面板二级页）────────────────────────────────
 // 界面语言跟随 navigator.language，jsdom 下是 en-US，断言用英文词条。
 const FONT_KEY = 'dsh-web-mobile-pmsfh:font'
@@ -2477,6 +2567,7 @@ test('the touch-target floor pins every control touched this round', async (t) =
   pin(/\.ws-head \{[\s\S]*?min-height: 44px;/, '工作区组头')
   pin(/\.tc-head \{[\s\S]*?min-height: 44px;/, '工具卡头')
   pin(/\.older \{[\s\S]*?min-height: 44px;/, '加载更早')
+  pin(/\.md-code-copy \{[\s\S]*?min-height: 44px;[\s\S]*?min-width: 72px;/, '代码块复制钮')
 })
 
 test('external links open in a new tab with rel guards, mailto stays inline', async (t) => {

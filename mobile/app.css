@@ -1533,7 +1533,24 @@ details.reasoning[open] summary::before { content: '▾ '; }
   font-size: calc(13px * var(--font-scale));
 }
 /* 历史加载失败的就地重试入口。 */
+.err-msg { font-weight: 600; }
+.err-desc { margin-top: 4px; }
 .err-retry {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--danger-text);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--danger-text);
+  font-size: 14px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+/* 会话打不开时回列表的出口（归档 / 已不存在时只有这一个按钮）。 */
+.err-back {
   display: block;
   width: 100%;
   min-height: 44px;

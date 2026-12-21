@@ -272,6 +272,10 @@ export interface ChatState {
   sawAssistantThisTurn: boolean
   olderBtn: HTMLElement | null
   loadingOlder?: boolean
+  /** 最近一次 session/follow 错误帧；错误码用于区分会话已不存在与一般失败。 */
+  followError?: { code?: string; message?: string; details?: Record<string, unknown> } | null
+  /** 当前会话打不开的原因（归档 / 已不存在 / 一般失败）；置位后重连不再重开 follow。 */
+  unavailable?: 'archived' | 'gone' | 'fail' | null
   maxSeq: number
   /**
    * #47-1: index of the earliest folded event in `events`. Events below it stay

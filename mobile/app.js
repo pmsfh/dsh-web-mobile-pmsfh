@@ -131,6 +131,11 @@
       refresh: '刷新',
       running: '运行中',
       historyFail: '历史加载失败',
+      chatArchived: '会话已归档',
+      chatArchivedDesc: '该会话已在桌面端归档，如需查看请在桌面端恢复。',
+      chatGone: '会话已不存在',
+      chatGoneDesc: '该会话可能已被删除。',
+      backToList: '返回会话列表',
       loadOlder: '加载更早的消息',
       thinking: '思考过程',
       thinkingLive: '思考中…',
@@ -302,6 +307,11 @@
       refresh: 'Refresh',
       running: 'running',
       historyFail: 'Failed to load history',
+      chatArchived: 'Session archived',
+      chatArchivedDesc: 'This session was archived on the desktop. Restore it there to view it here.',
+      chatGone: 'Session not found',
+      chatGoneDesc: 'This session may have been deleted.',
+      backToList: 'Back to sessions',
       loadOlder: 'Load older messages',
       thinking: 'Thinking',
       thinkingLive: 'Thinking…',
@@ -759,8 +769,9 @@
       wsStreamRetried = false
       openStream(STREAM_EVENTS, '$events', {})
       openStream(STREAM_WS, 'workspace/follow', {})
-      // 重连语义：流重开 = 快照重基线（官方契约 reopen+refetch 的 rc.1 形态）
-      if (state.view === 'chat' && chat && chat.id) openFollow(chat.id)
+      // 重连语义：流重开 = 快照重基线（官方契约 reopen+refetch 的 rc.1 形态）；
+      // 已归档会话不重开 follow（归档提示页，重连不应把历史画回来）。
+      if (state.view === 'chat' && chat && chat.id && !state.archived[chat.id]) openFollow(chat.id)
       else if (wasDown) scheduleRefresh(true)
     }
     ws.onmessage = function (ev) {
@@ -889,6 +900,8 @@
     var sid = followStreamId.slice(3)
     if (v.type === 'snapshot') {
       if (state.view !== 'chat' || chat.id !== sid) return
+      chat.followError = null
+      chat.unavailable = null
       chat.events = mergeSnapshotEvents(chat.events || [], Array.isArray(v.records) ? v.records : [], v.cursor)
       chat.cursor = typeof v.cursor === 'number' ? v.cursor : 0
       chat.hasMore = !!v.hasMore
@@ -996,6 +1009,7 @@
     rebuildMemberOf()
     pruneCollapsedWorkspaces()
     state.wsReady = true
+    maybeShowArchivedChat()
   }
   function rebuildMemberOf() {
     state.memberOf = Object.create(null)
@@ -1065,6 +1079,7 @@
       var ids = v.archivedSessionIds
       for (var ai = 0; ai < ids.length; ai++) state.archived[ids[ai]] = true
       pruneArchivedPins()
+      maybeShowArchivedChat()
       scheduleRefresh(true); return
     }
   }
@@ -3665,9 +3680,6 @@
     app.textContent = ''
     var s = state.byId[id]
     var title = state.titles[id] || (s ? sessionTitle(s) : T.untitled)
-    var hd = renderHead(title, { back: true, menu: true, model: id })
-    app.appendChild(hd)
-    app.appendChild(el('div', 'loading', T.loading))
 
     // 元素字段在快照或输入区建好之前为空，建好之后才会被读；类型按读的那一侧写。
     chat = /** @type {ChatState} */ (/** @type {any} */ ({
@@ -3677,10 +3689,16 @@
       projections: null, running: !!(s && s.running),
       stick: true, ignoreScrollUntil: 0, jump: null,
       thinking: null, sawAssistantThisTurn: false,
-      app: app, s: s,
+      app: app, s: s, followError: null, unavailable: null,
       input: null, sendBtn: null, attachRow: null, queueChip: null, queueCount: 0,
-      modelBtn: hd.querySelector('.hd-model'),
+      modelBtn: null,
     }))
+    // 已归档会话（入口即知）：不打开 follow 流，直接给归档提示与回列表出口。
+    if (state.archived[id]) { renderChatUnavailable(); return }
+    var hd = renderHead(title, { back: true, menu: true, model: id })
+    app.appendChild(hd)
+    app.appendChild(el('div', 'loading', T.loading))
+    chat.modelBtn = hd.querySelector('.hd-model')
     // rc.1: 历史+实时同源——session/follow 流首帧快照即尾部窗口，之后逐事件推送
     openFollow(id)
   }
@@ -3690,6 +3708,8 @@
     var app = chat.app
     var id = chat.id
     var s = chat.s
+    chat.followError = null
+    chat.unavailable = null
     // cursor 是日志切点（含被打包包走的 chunk 事件），maxSeq 从切点起算防重
     if (typeof chat.cursor === 'number' && chat.cursor > chat.maxSeq) chat.maxSeq = chat.cursor
     app.textContent = ''
@@ -3741,19 +3761,65 @@
     maybeShowBusy()
   }
 
+  /** 当前会话打不开的原因：归档优先，其次按错误码区分已不存在与一般失败。 @returns {'archived' | 'gone' | 'fail' | null} */
+  function chatUnavailableKind() {
+    if (!chat) return null
+    if (state.archived[chat.id]) return 'archived'
+    if (!chat.followError) return null
+    var code = chat.followError.code
+    return code === 'session/not-found' || code === 'subagent/not-found' ? 'gone' : 'fail'
+  }
+
+  /** 回会话列表：替换当前历史条目，系统返回键不会又落回打不开的会话。 */
+  function goToList() {
+    history.replaceState(null, '', '#/')
+    route()
+  }
+
+  /** 会话打不开的整页提示：归档 / 已不存在 / 一般失败；都带返回会话列表。 */
+  function renderChatUnavailable() {
+    if (!chat || state.view !== 'chat') return
+    var kind = chatUnavailableKind()
+    if (!kind) return
+    chat.unavailable = kind
+    var app = chat.app
+    app.textContent = ''
+    // 冷启动深链拿不到会话标题：归档 / 已不存在用自己的状态名兜底，别顶着「新会话」。
+    var title = state.titles[chat.id] || (chat.s ? sessionTitle(chat.s)
+      : kind === 'archived' ? T.archived : kind === 'gone' ? T.sessionRemoved : T.untitled)
+    app.appendChild(renderHead(title, { back: true, menu: true }))
+    var errBox = el('div', 'err')
+    errBox.appendChild(el('div', 'err-msg',
+      kind === 'archived' ? T.chatArchived : kind === 'gone' ? T.chatGone : T.historyFail))
+    if (kind === 'archived' || kind === 'gone') {
+      errBox.appendChild(el('div', 'err-desc', kind === 'archived' ? T.chatArchivedDesc : T.chatGoneDesc))
+    }
+    // 弱网一次失败不该逼用户退回列表再进：一般失败就地重试，重建骨架并重开
+    // follow 流（输入草稿在 state.drafts，不受重建影响）。归档与已不存在重试无意义。
+    if (kind === 'fail') {
+      var retry = el('button', 'err-retry', T.retry)
+      retry.addEventListener('click', function () { if (chat) openChat(chat.id) })
+      errBox.appendChild(retry)
+    }
+    var back = el('button', 'err-back', T.backToList)
+    back.addEventListener('click', goToList)
+    errBox.appendChild(back)
+    app.appendChild(errBox)
+  }
+
   function onFollowError(/** @type {any} */ err) {
     console.error('[follow]', err)
     if (!chat || state.view !== 'chat') return
-    var app = chat.app
-    app.textContent = ''
-    app.appendChild(renderHead(state.titles[chat.id] || T.untitled, { back: true, menu: true }))
-    var errBox = el('div', 'err', T.historyFail)
-    // 弱网一次失败不该逼用户退回列表再进：就地重试，重建骨架并重开
-    // follow 流（输入草稿在 state.drafts，不受重建影响）。
-    var retry = el('button', 'err-retry', T.retry)
-    retry.addEventListener('click', function () { if (chat) openChat(chat.id) })
-    errBox.appendChild(retry)
-    app.appendChild(errBox)
+    chat.followError = err && typeof err === 'object' ? err : { message: String(err == null ? '' : err) }
+    renderChatUnavailable()
+  }
+
+  /** 基线或归档帧把当前会话标成已归档时，停流并换成归档提示（含正在看的历史）。 */
+  function maybeShowArchivedChat() {
+    if (state.view !== 'chat' || !chat || !state.archived[chat.id]) return
+    if (chat.unavailable === 'archived') return
+    closeFollow()
+    renderChatUnavailable()
   }
 
   function loadOlder() {

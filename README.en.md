@@ -37,7 +37,9 @@ official code.
   picks an existing workspace; permission defaults to "Workspace Write" (Read
   Only / Workspace Write / Full access; the Full access option carries the
   risk tone and requires a risk confirmation, and a disabled create button
-  states why); with no workspace only the workspace path is offered
+  states why); with no workspace only the workspace path is offered; opening a
+  link to an archived or missing session states why and offers a button back
+  to the session list
 - **Conversations**: streaming output, collapsible reasoning, a notice when
   context is compacted; markdown and code block rendering with one-tap copy
   for code blocks, stop while generating, paginated history as you scroll up,

@@ -22,6 +22,8 @@
   /* 实心红底（停止钮 ■、确认框的红色主按钮）：暗色 --danger 同样是提亮给文字用的，
      配白字只有 2.8:1；实心底两套都取浅色的原色，白字 4.8:1。 */
   --danger-fill: #dc2626;
+  /* 深色 toast 底上的危险文字：--danger-text 压上去只有 2.07:1，换浅红 */
+  --danger-on-toast: #fca5a5;
   /* 文字级绿色：工具卡的 ✓ 与连接点共用。完成态工具卡带 0.85 透明度，
      浅色取值按混合到页面底之后的真实渲染仍满足 4.5:1 定（contrast.test
      守着这条配对） */
@@ -825,11 +827,45 @@ details.reasoning[open] summary::before { content: '▾ '; }
 
 /* ── composer (phase 3) ─────────────────────────────────────── */
 .composer {
+  position: relative; /* 斜杠补全弹层的定位上下文 */
   flex: none;
   padding: 6px 10px calc(8px + env(safe-area-inset-bottom, 0px));
   background: var(--surface);
   border-top: 1px solid var(--border);
 }
+
+/* 斜杠指令补全弹层：浮在输入区上方，限高内滚阻断滚动穿透。 */
+.slash-pop {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 100%;
+  max-height: 40vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.12);
+  margin-bottom: 6px;
+  z-index: 30;
+}
+.slash-item {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 14px;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  color: inherit;
+}
+.slash-item:last-child { border-bottom: 0 }
+.slash-item.is-active { background: var(--accent-weak) }
+.slash-name { font-weight: 600; font-size: 14px; color: var(--accent-text) }
+.slash-desc { font-size: 12px; color: var(--text2); margin-top: 1px }
+.slash-hint { font-size: 12px; color: var(--text2); margin-left: 8px; font-weight: 400 }
 .queue-chip {
   margin: 0 auto 6px;
   width: max-content;
@@ -1517,6 +1553,9 @@ details.reasoning[open] summary::before { content: '▾ '; }
   transition: opacity 0.18s ease, transform 0.18s ease;
 }
 .mtoast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* 命令执行失败等错误类提示：红字红边区别于普通通知。 */
+.mtoast-error { color: var(--danger-on-toast) }
 /* 暗色：页面底 #0f1113 与 rgba(30,30,30,.92) 只差 1.1:1，提示几乎融进背景。
    提亮底色并补一圈边框（边线对页面底约 3:1），白字 13.8:1。 */
 @media (prefers-color-scheme: dark) {

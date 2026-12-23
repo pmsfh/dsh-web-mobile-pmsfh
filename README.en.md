@@ -45,6 +45,7 @@ official code.
   for code blocks, stop while generating, paginated history as you scroll up,
   stick to the bottom with a one-tap return; the empty-conversation note sits
   centered in the message area
+- **Slash commands**: typing `/` at the start of the composer opens this session's command catalog (name plus description, prefix filtering, Enter or tap to fill); sending a line that starts with a known command routes to command execution instead of the model; commands that do not declare attachment support refuse to send with attachments
 - **Attachments**: pick files on the device, upload for a receipt, and send them
   with the next message through the official conversation attachment channel;
   8 MB per file, removable before sending, not written to the workspace
@@ -237,7 +238,8 @@ the rest are unary RPC):
 | `workspace/create` / `workspace/rename` / `workspace/delete` | Workspace management |
 | `workspace/archiveSession` / `workspace/follow` | Archive sessions; workspace baseline stream |
 | `directoryPicker/list` / `directoryPicker/createDirectory` | New-workspace directory browser |
-| `commands/execute` | Permission preset setup (the `/permission` command) |
+| `commands/list` | Per-session command catalog (data source for the slash popup and send routing) |
+| `commands/execute` | Command execution: send routing for leading-slash lines and permission preset setup |
 | `fileUploads/upload` | Attachment upload; the receipt is sent with the next message |
 | `workspaceFiles/list` / `workspaceFiles/readBytes` | Workspace file list and download |
 | `$events/result` | Approval and question answers |

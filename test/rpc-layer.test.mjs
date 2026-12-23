@@ -92,6 +92,7 @@ test('the endpoint table keeps its wire names', () => {
     'host.listDirectory': 'directoryPicker/list',
     'host.createDirectory': 'directoryPicker/createDirectory',
     'commands/execute': 'commands/execute',
+    'commands/list': 'commands/list',
     'fileUploads/upload': 'fileUploads/upload',
     'workspaceFiles/list': 'workspaceFiles/list',
     'workspaceFiles/readBytes': 'workspaceFiles/readBytes',

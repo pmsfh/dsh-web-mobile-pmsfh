@@ -102,6 +102,15 @@
       createWhyNewWs: '先新建工作区',
       close: '关闭',
       permFail: '权限设置失败，请重试',
+      cmdFail: '指令执行失败',
+      cmdListLabel: '指令',
+      cmdNoAttach: '该指令不支持附件，请移除附件后重试',
+      cmdDescGoal: '设定或查看长任务的当前目标',
+      cmdDescPlan: '进入或退出计划模式',
+      cmdDescFeedback: '记录对本会话的反馈',
+      cmdDescCompact: '压缩较早的对话历史',
+      cmdDescPermission: '切换权限预设（沙箱模式与审批策略）',
+      cmdDescExport: '下载本会话记录的 ZIP 归档',
       createRetry: '重试创建',
       createFail: '创建失败',
       faTitle: '确认启用完全权限？',
@@ -278,6 +287,15 @@
       createWhyNewWs: 'Create a workspace first',
       close: 'Close',
       permFail: 'Permission setup failed; try again',
+      cmdFail: 'Command failed',
+      cmdListLabel: 'Commands',
+      cmdNoAttach: 'This command does not accept attachments; remove them and retry',
+      cmdDescGoal: 'Set or view the goal for a long-running task',
+      cmdDescPlan: 'Enter or leave plan mode',
+      cmdDescFeedback: 'Record feedback about this session',
+      cmdDescCompact: 'Compact older conversation history',
+      cmdDescPermission: 'Switch the permission preset (sandbox mode and approval policy)',
+      cmdDescExport: 'Download this Session log as a ZIP archive',
       createRetry: 'Retry creation',
       createFail: 'Failed to create',
       faTitle: 'Enable Full access?',
@@ -557,6 +575,7 @@
       'host.listDirectory': ['directoryPicker/list', function (p) { return p || {} }],
       'host.createDirectory': ['directoryPicker/createDirectory', wrapSelf],
       'commands/execute': ['commands/execute', wrapSelf],
+      'commands/list': ['commands/list', wrapSelf],
       'fileUploads/upload': ['fileUploads/upload', wrapSelf],
       'workspaceFiles/list': ['workspaceFiles/list', wrapSelf],
       'workspaceFiles/readBytes': ['workspaceFiles/readBytes', wrapSelf],
@@ -1099,7 +1118,8 @@
     collapsed: Object.create(null), // group key -> true (folded group)
     pinned: Object.create(null),  // sessionId -> true（本机置顶偏好，见 PIN_KEY）
     searchQuery: '',              // 列表搜索词（页面内临时态，不落盘）
-    drafts: Object.create(null),  // sessionId -> composer text; survives a reconnect rebuild
+    drafts: Object.create(null),  // sessionId -> composer text; survives a reconnect
+    commands: Object.create(null),  // sessionId -> commands/list 清单（进会话拉一次） rebuild
     view: 'list',
     wsReady: false, // workspace/follow baseline applied (archived ids known)
     font: { scale: 1, family: 'sans' }, // 正文倍率档位 + 字体族（本机偏好，见 FONT_KEY）
@@ -3674,12 +3694,37 @@
     }
   }
 
+  /** 内建六条的描述走 i18n（官方英文原文/中文贴意），插件自定义命令用清单原文。 */
+  /** 内建六条按 definitionId 识别（scoped 同名命令会覆盖内建名，按 name 匹配会套错描述）。 */
+  /** @type {Record<string, {descKey: string}>} */
+  var BUILTIN_DESC = {
+    '@deepseek-ai/dsh-command-goal': { descKey: 'cmdDescGoal' },
+    '@deepseek-ai/dsh-plan-mode': { descKey: 'cmdDescPlan' },
+    '@deepseek-ai/dsh-command-feedback': { descKey: 'cmdDescFeedback' },
+    '@deepseek-ai/dsh-command-compact': { descKey: 'cmdDescCompact' },
+    '@deepseek-ai/dsh-permission-presets': { descKey: 'cmdDescPermission' },
+    '@deepseek-ai/dsh-session-log-export': { descKey: 'cmdDescExport' },
+  }
+  function commandDesc(/** @type {any} */ c) {
+    var e = c.definitionId ? BUILTIN_DESC[c.definitionId] : null
+    return e ? T[e.descKey] : c.description
+  }
+  /** 按会话拉一次命令清单；失败静默：补全不弹，行首斜杠按普通文本发送（与宿主一致）。 */
+  function loadCommands(/** @type {any} */ sid) {
+    if (!sid) return
+    Rpc.rpc('commands/list', { agentId: sid }).then(function (list) {
+      state.commands[sid] = Array.isArray(list) ? list : []
+      // 清单可能晚于用户的「/」到达：补派一次 input 事件让已开输入框刷新弹层。
+      if (chat && chat.id === sid && chat.input) chat.input.dispatchEvent(new Event('input', { bubbles: true }))
+    }).catch(function (e) { console.warn('[commands]', e) })
+  }
   function openChat(/** @type {any} */ id) {
     /** @type {any} */
     var app = document.getElementById('app')
     app.textContent = ''
     var s = state.byId[id]
     var title = state.titles[id] || (s ? sessionTitle(s) : T.untitled)
+    loadCommands(id)
 
     // 元素字段在快照或输入区建好之前为空，建好之后才会被读；类型按读的那一侧写。
     chat = /** @type {ChatState} */ (/** @type {any} */ ({
@@ -3901,7 +3946,8 @@
   // ── toast ───────────────────────────────────────────────────
   /** @type {any} */
   var toastTimer = null
-  function toast(/** @type {any} */ text) {
+  /** @param {any} text @param {any} [kind] */
+  function toast(text, kind) {
     /** @type {any} */
     var t = document.querySelector('.mtoast')
     if (!t) {
@@ -3910,6 +3956,7 @@
       document.body.appendChild(t)
     }
     t.textContent = text
+    t.classList.toggle('mtoast-error', kind === 'error')
     // 贴着输入区的上沿：附件行、队列 chip、多行输入都会把输入区撑高，固定偏移
     // 会盖住它们（刚加的附件 chip 首当其冲）。列表页没有输入区，清掉内联值，
     // 沿用样式表里的默认偏移。
@@ -4238,16 +4285,147 @@
       autoGrowInput(input)
       paintComposer()
       positionJump()
+      updateSlashPop()
+    })
+
+    // 斜杠指令补全：行首 `/token` 触发，前缀过滤；弹层浮在输入区上方。
+    var slashPop = el('div', 'slash-pop')
+    slashPop.style.display = 'none'
+    slashPop.setAttribute('role', 'listbox')
+    slashPop.setAttribute('aria-label', T.cmdListLabel)
+    input.setAttribute('aria-autocomplete', 'list')
+    var slashActive = 0
+    /** @type {any[]} */
+    var slashList = []
+    function hideSlashPop() {
+      slashPop.style.display = 'none'
+      slashPop.innerHTML = ''
+      slashActive = 0
+      slashList = []
+      input.removeAttribute('aria-activedescendant')
+    }
+    function updateSlashPop() {
+      var m = /^\/([a-z0-9-]*)$/i.exec(input.value)
+      var all = m ? state.commands[sessionId] || [] : []
+      if (!all || !all.length) { hideSlashPop(); return }
+      var q = m ? m[1].toLowerCase() : ''
+      var list = q ? all.filter(function (/** @type {any} */ c) { return c.name.indexOf(q) === 0 }) : all.slice()
+      if (!list.length) { hideSlashPop(); return }
+      slashList = list
+      slashActive = Math.min(slashActive, list.length - 1)
+      slashPop.innerHTML = ''
+      list.forEach(function (/** @type {any} */ c, /** @type {number} */ idx) {
+        var item = el('button', 'slash-item')
+        item.type = 'button'
+        item.id = 'slash-item-' + idx
+        item.setAttribute('role', 'option')
+        item.appendChild(el('div', 'slash-name', '/' + c.name))
+        item.appendChild(el('div', 'slash-desc', commandDesc(c)))
+        if (c.input && c.input.hint) item.appendChild(el('div', 'slash-hint', c.input.hint))
+        // 桌面鼠标按下不夺输入框焦点；触屏不拦 touchstart——拦了会取消合成
+        // click（点选失效）并挡掉弹层内的触摸滚动，焦点由 pickSlash 收尾拉回。
+        item.addEventListener('mousedown', function (/** @type {any} */ ev) { ev.preventDefault() })
+        item.addEventListener('click', function () { pickSlash(c) })
+        if (idx === slashActive) {
+          item.classList.add('is-active')
+          item.setAttribute('aria-selected', 'true')
+          input.setAttribute('aria-activedescendant', item.id)
+        }
+        slashPop.appendChild(item)
+      })
+      slashPop.style.display = 'block'
+    }
+    function pickSlash(/** @type {any} */ c) {
+      input.value = '/' + c.name + ' '
+      state.drafts[sessionId] = input.value
+      hideSlashPop()
+      autoGrowInput(input)
+      paintComposer()
+      positionJump()
+      input.focus()
+    }
+    function slashOpen() { return slashPop.style.display !== 'none' }
+    input.addEventListener('blur', function () { setTimeout(hideSlashPop, 120) })
+    input.addEventListener('keydown', function (/** @type {any} */ ev) {
+      if (ev.key === 'Escape' && slashOpen()) { ev.preventDefault(); hideSlashPop() }
+    })
+    // 弹层开着时上下键换高亮（Enter 选中在发送守卫里，优先于发送）。
+    input.addEventListener('keydown', function (/** @type {any} */ ev) {
+      if (!slashOpen() || ev.isComposing || ev.keyCode === 229) return
+      if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return
+      ev.preventDefault()
+      var items = slashPop.querySelectorAll('.slash-item')
+      if (!items.length) return
+      slashActive = (slashActive + (ev.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length
+      for (var i = 0; i < items.length; i++) {
+        items[i].classList.toggle('is-active', i === slashActive)
+        if (i === slashActive) {
+          items[i].setAttribute('aria-selected', 'true')
+          input.setAttribute('aria-activedescendant', items[i].id)
+        } else items[i].removeAttribute('aria-selected')
+      }
+      items[slashActive].scrollIntoView({ block: 'nearest' })
     })
 
     var sendBtn = el('button', 'c-send', '↑')
     sendBtn.disabled = true
     // O2: the tap path and the desktop Enter path share one sender, so the
     // draft clear, attachment flush and queueing can never fork between them.
+    /** 行首 `/name` 命中当前会话的命令清单则返回描述符；未命中返回 null（走普通发送）。 */
+    function matchCommand(/** @type {string} */ text) {
+      var m = /^\/([a-z][a-z0-9-]*)(?:\s|$)/i.exec(text)
+      if (!m) return null
+      var list = state.commands[sessionId] || []
+      var name = m[1].toLowerCase()
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].name === name) return list[i]
+      }
+      return null
+    }
+
+    /** 行首命中命令清单的发送：走 commands/execute（宿主不拦截 prompt 里的斜杠
+     * 行，当纯文本发出去只会烧 token 不生效）。执行结果按 CommandExecution 的
+     * success / error 文案回显；附件清理与 prompt 发送同规则（只摘本次带走的）。 */
+    function runCommand(/** @type {any} */ cmd, /** @type {string} */ text, /** @type {any[]} */ atts) {
+      // 未声明 input.attachments 的命令拒收附件：留在输入区让用户处理后重试。
+      if (atts.length && !(cmd.input && cmd.input.attachments)) { toast(T.cmdNoAttach); return }
+      var sentAtts = atts.slice()
+      input.value = ''
+      state.drafts[sessionId] = ''
+      input.style.height = 'auto'
+      Rpc.rpc('commands/execute', {
+        agentId: sessionId,
+        line: text,
+        submittedAttachments: atts.map(function (a) { return { type: 'file', receiptId: a.receiptId } }),
+      }).then(function (v) {
+        var r = v && v.result
+        if (r && r.text) toast(r.text, r.kind === 'error' ? 'error' : undefined)
+        var live = attachList(sessionId)
+        for (var ri = live.length - 1; ri >= 0; ri--) {
+          if (sentAtts.indexOf(live[ri]) >= 0) live.splice(ri, 1)
+        }
+        paintAttachChips(sessionId)
+        if (chat && chat.id === sessionId) paintComposer()
+      }).catch(function (e) {
+        console.error('[command]', e)
+        if (!Rpc.isRpcTimeout(e)) toast(T.cmdFail)
+        // 没发出去的文字放回输入框；用户若已开始打新的，不覆盖。
+        if (!input.value) {
+          input.value = text
+          state.drafts[sessionId] = text
+          autoGrowInput(input)
+          paintComposer()
+        }
+      })
+      paintComposer()
+    }
+
     function sendComposerMessage() {
       var text = input.value.trim()
       var atts = attachList(sessionId)
       if (!text && !atts.length) return
+      var slashCmd = matchCommand(text)
+      if (slashCmd) { runCommand(slashCmd, text, atts); return }
       var sentAtts = atts.slice()
       input.value = ''
       state.drafts[sessionId] = ''
@@ -4316,6 +4494,12 @@
     // button is a stop button, so Enter does nothing.
     input.addEventListener('keydown', function (/** @type {any} */ ev) {
       if (ev.key !== 'Enter' || ev.shiftKey || ev.isComposing || ev.keyCode === 229) return
+      // 补全弹层开着时回车=选中当前项，换行/发送都让位（触屏键盘同样生效）。
+      if (slashOpen()) {
+        ev.preventDefault()
+        if (slashList[slashActive]) pickSlash(slashList[slashActive])
+        return
+      }
       var mq = window.matchMedia && window.matchMedia('(pointer: fine)')
       if (!mq || !mq.matches) return
       ev.preventDefault()
@@ -4323,6 +4507,7 @@
       sendComposerMessage()
     })
 
+    wrap.appendChild(slashPop)
     row.appendChild(attachBtn)
     row.appendChild(input)
     row.appendChild(sendBtn)
@@ -5298,6 +5483,7 @@
       delete state.drafts[id]
       delete state.uploads[id]
       delete state.attachments[id]
+      delete state.commands[id]
       delete state.createdHere[id]
       if (state.pinned[id]) { delete state.pinned[id]; savePinned() }
       // 当前打开的会话被删（多半是另一设备）：follow 流只会走错误态、重试也会失败，

@@ -301,6 +301,18 @@ export interface ChatState {
 }
 
 /** Page-level state shared by the list and chat views. */
+/** One entry of the commands/list catalog (dsh-commands CommandDescriptor). */
+export interface CommandDescriptor {
+  /** Stable plugin-owned identity; absent for definitions without identity-based client behavior. */
+  definitionId?: string
+  /** Lowercase command name without the leading slash. */
+  name: string
+  /** Human-readable summary shown in the discovery popup. */
+  description: string
+  /** Optional free-form input descriptor; attachments=true admits attachments. */
+  input?: { hint: string; attachments?: boolean }
+}
+
 export interface AppState {
   /** Session list as the last session/list answer returned it. */
   sessions: SessionSummary[]
@@ -308,6 +320,8 @@ export interface AppState {
   byId: Record<string, SessionSummary>
   titles: Record<string, string>
   archived: Record<string, boolean>
+  /** sessionId -> commands/list catalog, fetched once per chat open. */
+  commands: Record<string, CommandDescriptor[]>
   workspaces: Workspace[]
   memberOf: Record<string, string>
   /** sessionId -> workspaceId for sessions created in this page-load whose workspace

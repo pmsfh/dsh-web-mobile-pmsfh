@@ -33,6 +33,18 @@ function parseRgb(value) {
   return [Number(m[1]), Number(m[2]), Number(m[3])]
 }
 
+// 半透明层压在实底上的合成色（toast 底与高亮项底都是 rgba）。
+function blend(top, under) {
+  const a = top.length > 3 ? top[3] : 1
+  return [0, 1, 2].map((i) => Math.round(top[i] * a + under[i] * (1 - a)))
+}
+
+function parseRgba(value) {
+  const m = String(value).match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/)
+  if (!m) throw new Error(`unsupported color: ${value}`)
+  return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])]
+}
+
 function linear(c) {
   c /= 255
   return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
@@ -83,6 +95,8 @@ function installStubHost(config) {
     let value = {}
     if (u.endsWith('/api/session/list')) value = { items: config.sessions }
     else if (u.endsWith('/api/models/catalog')) value = { groups: [] }
+    else if (u.endsWith('/api/commands/list')) value = config.commands || []
+    else if (u.endsWith('/api/commands/execute')) value = config.executeError ? { commandId: 'cmd-1', result: { kind: 'error', text: '执行被拒绝' } } : { commandId: 'cmd-1', result: { kind: 'success', text: 'ok' } }
     else if (u.endsWith('/api/session/state')) value = { cursor: 0, active: true, running: false, queue: null, pendingInput: [] }
     // #47: session.page 分页桩——config.pageAll 是全量 records、config.pageCursor
     // 是快照切点；addInitScript 的 config 走 JSON 序列化，函数传不进页面，
@@ -537,6 +551,155 @@ function makeMessageRecord(seq) {
 
 // #47 冒烟：长会话首屏 / 翻页 / 流式突发的长任务上界（走 CI browser job）。
 // 探针在页面脚本之前安装，所以首屏量到的长任务含页面启动本身，上界给足余量。
+// 斜杠补全弹层：触屏上下文实测几何、点选与触摸滚动（issue #53 / PR #54）。
+// 几何必须真实浏览器量——jsdom 不排版，定位上下文失效时弹层会整体跑到视口外。
+async function runSlashCase(browser, base, scheme = 'light') {
+  const label = `slash ${scheme}`
+  const commands = [
+    { definitionId: '@deepseek-ai/dsh-command-goal', name: 'goal', description: 'Set or view the goal for a long-running task', input: { hint: '<objective>' } },
+    { name: 'plan', description: 'Enter or leave plan mode', input: { hint: 'on|off', attachments: true } },
+    { name: 'compact', description: 'Compact older conversation history' },
+    { name: 'export', description: 'Download this Session log as a ZIP archive' },
+    { name: 'feedback', description: 'Record feedback about this session', input: { hint: 'text' } },
+    { name: 'permission', description: 'Switch the permission preset', input: { hint: 'preset' } },
+    { name: 'extra1', description: 'Padding command one' },
+    { name: 'extra2', description: 'Padding command two' },
+  ]
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+    colorScheme: scheme,
+    deviceScaleFactor: 2,
+    locale: 'zh-CN',
+  })
+  const page = await context.newPage()
+  page.setDefaultTimeout(15000)
+  const errors = []
+  page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`))
+  try {
+    await page.addInitScript(installStubHost, {
+      sessions: [{ sessionId: 's1', title: 'Slash', updatedAt: NOW, blank: false, running: false }],
+      workspaces: [],
+      snapshots: { s1: { records: [], cursor: 0, hasMore: false } },
+      commands,
+      executeError: true,
+    })
+    await page.goto(base, { waitUntil: 'load' })
+    await page.waitForSelector('.srow', { timeout: 5000 })
+    await page.locator('.srow').first().click()
+    await page.waitForSelector('.c-input', { timeout: 10000 })
+    await page.waitForFunction(() => window.__stub.sent.some((f) => String(f).includes('commands/list')) || true)
+    await page.waitForTimeout(300)
+
+    const openPop = async () => {
+      await page.evaluate(() => {
+        const i = document.querySelector('.c-input')
+        i.focus()
+        i.value = '/'
+        i.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await page.waitForFunction(() => {
+        const pop = document.querySelector('.slash-pop')
+        return pop && pop.style.display === 'block' && pop.querySelector('.slash-item')
+      })
+    }
+
+    // 几何：弹层完整落在视口内，底边不高于输入区上沿。
+    await openPop()
+    const geo = await page.evaluate(() => {
+      const pop = document.querySelector('.slash-pop').getBoundingClientRect()
+      const inp = document.querySelector('.c-input').getBoundingClientRect()
+      return { top: pop.top, bottom: pop.bottom, inpTop: inp.top, vh: window.innerHeight, hint: document.querySelector('.slash-hint') ? document.querySelector('.slash-hint').textContent : null }
+    })
+    check(`${label} 弹层在视口内`, geo.top >= 0 && geo.bottom <= geo.vh, `top ${geo.top.toFixed(0)} bottom ${geo.bottom.toFixed(0)} vh ${geo.vh}`)
+    check(`${label} 弹层贴输入区上沿`, geo.bottom <= geo.inpTop, `pop bottom ${geo.bottom.toFixed(0)} <= input top ${geo.inpTop.toFixed(0)}`)
+    check(`${label} 输入提示展示`, geo.hint === '<objective>', String(geo.hint))
+
+    // 可访问名称：role=listbox 必须有 aria-label（axe aria-input-field-name）。
+    const listLabel = await page.evaluate(() => document.querySelector('.slash-pop').getAttribute('aria-label'))
+    check(`${label} 弹层可访问名称`, !!listLabel, String(listLabel))
+
+    // 高亮项上的输入提示对比度：--text3 压 --accent-weak 不到 4.5，换 --text2 后达标。
+    const hintColors = await page.evaluate(() => {
+      const hint = document.querySelector('.slash-item.is-active .slash-hint')
+      const item = hint && hint.closest('.slash-item')
+      if (!hint || !item) return null
+      const hs = getComputedStyle(hint)
+      const is = getComputedStyle(item)
+      // 合成底取弹层自身的 --surface：dark 下弹层底与 body 底不同，取 body 会让守卫空转。
+      const surface = getComputedStyle(document.querySelector('.slash-pop')).backgroundColor
+      return { fg: hs.color, itemBg: is.backgroundColor, surface }
+    })
+    if (!hintColors) {
+      check(`${label} 高亮项提示对比度`, false, 'missing active .slash-hint')
+    } else {
+      const itemSolid = blend(parseRgba(hintColors.itemBg), parseRgb(hintColors.surface))
+      const hintRatio = contrast(parseRgb(hintColors.fg), itemSolid)
+      check(`${label} 高亮项提示对比度`, hintRatio >= 4.5, `${hintRatio.toFixed(2)}:1`)
+    }
+
+
+
+    // 触摸点选：touchstart 拦截会取消合成 click，点选必须真实生效。
+    await page.tap('.slash-item')
+    await page.waitForFunction(() => document.querySelector('.c-input').value !== '/')
+    const picked = await page.inputValue('.c-input')
+    check(`${label} 触摸点选回填`, picked === '/goal ', picked)
+
+    // 触摸滚动：八条超过 40vh 限高可滚；同一处 touchstart 拦截也会挡掉滑动。
+    await openPop()
+    const box = await page.locator('.slash-pop').boundingBox()
+    const scrollable = await page.evaluate(() => {
+      const pop = document.querySelector('.slash-pop')
+      return pop.scrollHeight > pop.clientHeight
+    })
+    check(`${label} 弹层可滚`, scrollable)
+    if (scrollable && box) {
+      const before = await page.evaluate(() => document.querySelector('.slash-pop').scrollTop)
+      // trusted 触摸序列驱动原生滚动（synthesizeScrollGesture 的 touch 源在本环境不生效）。
+      const cdp = await context.newCDPSession(page)
+      const tx = Math.round(box.x + box.width / 2)
+      const ty = Math.round(box.y + box.height - 40)
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: tx, y: ty }] })
+      for (let step = 1; step <= 8; step++) {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: tx, y: ty - step * 25 }] })
+        await page.waitForTimeout(16)
+      }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      await cdp.detach()
+      await page.waitForTimeout(300)
+      const after = await page.evaluate(() => document.querySelector('.slash-pop').scrollTop)
+      check(`${label} 触摸滚动生效`, after > before, `scrollTop ${before} -> ${after}`)
+    }
+
+    // 错误提示条对比度：toast 深底两套配色通用，文字用 --danger-on-toast 浅红。
+    await page.evaluate(() => {
+      const i = document.querySelector('.c-input')
+      i.value = '/compact'
+      i.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    // 弹层开着不影响发送（点选与路由互斥已由 dom-smoke 覆盖），这里不等它关。
+    await page.evaluate(() => document.querySelector('.c-send').click())
+    await page.waitForSelector('.mtoast.mtoast-error', { timeout: 5000 })
+    const errColors = await page.evaluate(() => {
+      const t = document.querySelector('.mtoast.mtoast-error')
+      const st = getComputedStyle(t)
+      return { fg: st.color, bg: st.backgroundColor, surface: getComputedStyle(document.body).backgroundColor }
+    })
+    const toastSolid = blend(parseRgba(errColors.bg), parseRgb(errColors.surface))
+    const errRatio = contrast(parseRgb(errColors.fg), toastSolid)
+    check(`${label} 错误提示对比度`, errRatio >= 4.5, `${errRatio.toFixed(2)}:1`)
+
+  } catch (error) {
+    check(`${label} fatal`, false, error && error.message ? String(error.message).split('\n')[0] : String(error))
+  } finally {
+    if (errors.length) check(`${label} 页面零报错`, false, errors.join(' | '))
+    else check(`${label} 页面零报错`, true)
+    await context.close()
+  }
+}
+
 async function runPerfCase(browser, base) {
   // 2000 条消息的长会话：与 issue 基线同构（纯 assistant 消息 + markdown）。
   const bigRecords = []
@@ -825,6 +988,8 @@ try {
   await runNarrowCase(browser, started.base)
   await runThinkingCase(browser, started.base)
   await runPerfCase(browser, started.base)
+  await runSlashCase(browser, started.base, 'light')
+  await runSlashCase(browser, started.base, 'dark')
 } catch (error) {
   check('fatal', false, error && error.stack ? error.stack.split('\n')[0] : String(error))
 } finally {

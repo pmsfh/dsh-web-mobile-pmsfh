@@ -233,6 +233,15 @@ async function overflow(page) {
   return page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
 }
 
+// 二级页上一次 Esc 只退回上一级（面板不关）：循环按到面板关闭，再等节点卸载。
+async function closeSheetShell(page) {
+  for (let i = 0; i < 3 && await page.locator('.sheet').count(); i++) {
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(80)
+  }
+  await page.waitForSelector('.sheet', { state: 'detached', timeout: 5000 })
+}
+
 async function runCase(browser, base, { label, viewport, scheme, empty = false }) {
   const context = await browser.newContext({
     viewport,
@@ -552,12 +561,7 @@ async function runCase(browser, base, { label, viewport, scheme, empty = false }
         scale: getComputedStyle(document.documentElement).getPropertyValue('--font-scale').trim(),
       }))
       check(`${label} 步进一次 +1px`, after.readout === '15px' && after.scale === '1', `${after.readout} scale ${after.scale}`)
-      // Esc 在字号页只退回设置页（面板不关，#app 仍 inert）：退到面板关闭再回列表。
-      for (let i = 0; i < 3 && await page.locator('.sheet').count(); i++) {
-        await page.keyboard.press('Escape')
-        await page.waitForTimeout(80)
-      }
-      await page.waitForSelector('.sheet', { state: 'detached', timeout: 5000 })
+      await closeSheetShell(page)
       // 发版手测（tools/e2e/release-smoke.mjs）同款测量，在列表页做：字号要真实
       // 作用到列表文字，从默认起步 +3 后变大、重置后还原。
       await page.click('.hd .back')
@@ -574,7 +578,6 @@ async function runCase(browser, base, { label, viewport, scheme, empty = false }
       await page.click('.fs-reset')
       const sizeBack = await listSize()
       check(`${label} 字号作用于列表文字`, sizeUp !== sizeBase && sizeBack === sizeBase, `${sizeBase} -> ${sizeUp} -> ${sizeBack}`)
-      await page.waitForSelector('.sheet', { state: 'detached', timeout: 5000 }).catch(() => {})
 
       // 两端 disabled：预置存档重载后按钮到界禁用（存档在新格式下直接生效）。
       for (const [px, off] of [[10, 'minus'], [22, 'plus']]) {
@@ -592,8 +595,7 @@ async function runCase(browser, base, { label, viewport, scheme, empty = false }
         }))
         check(`${label} 步进两端禁用 @${px}px`, off === 'minus' ? ends.minusOff && !ends.plusOff : ends.plusOff && !ends.minusOff,
           `${ends.readout} minus:${ends.minusOff} plus:${ends.plusOff}`)
-        await page.keyboard.press('Escape')
-        await page.waitForSelector('.sheet', { state: 'detached', timeout: 5000 }).catch(() => {})
+        await closeSheetShell(page)
       }
       await page.evaluate(() => localStorage.removeItem('dsh-web-mobile-pmsfh:font'))
 
@@ -620,8 +622,7 @@ async function runCase(browser, base, { label, viewport, scheme, empty = false }
       const onRows = langRows.filter((r) => r.on)
       check(`${label} 语言页选中行高亮`, onRows.length === 1 && onRows[0].border !== langRows.find((r) => !r.on).border,
         onRows.map((r) => r.border).join(','))
-      await page.keyboard.press('Escape')
-      await page.waitForSelector('.sheet', { state: 'detached', timeout: 5000 }).catch(() => {})
+      await closeSheetShell(page)
     }
 
     check(`${label} console`, errors.length === 0, errors.join(' | '))

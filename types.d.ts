@@ -335,7 +335,7 @@ export interface AppState {
   drafts: Record<string, string>
   view: 'list' | 'chat'
   wsReady: boolean
-  font: { scale: number; family: string }
+  font: { px: number; family: string }
   /** Attachments ready to send: sessionId -> [{ receiptId, name }]. */
   attachments: Record<string, { receiptId: string; name: string }[]>
   /** In-flight attachment upload per session (placeholder chip): { name }, or null when idle. */

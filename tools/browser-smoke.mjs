@@ -517,6 +517,113 @@ async function runCase(browser, base, { label, viewport, scheme, empty = false }
       skip(`${label} 危险确认按钮`, '当前视图没有设置入口')
     }
 
+    // 字号步进器（与官方网页端一致的 -/+）：44×44 触控目标、读数与两端 disabled。
+    // 只在 390 light 跑一遍：控件几何与配色无关，配色守卫归对比度用例。
+    if (viewport.width === 390 && scheme === 'light') {
+      const openFontStepper = async () => {
+        await page.locator('.hd button', { hasText: '⋯' }).first().click()
+        await page.waitForSelector('.sheet .si-row', { timeout: 5000 })
+        await page.click('.sheet .si-row')
+        await page.waitForSelector('.sheet .fs-step-btn', { timeout: 5000 })
+      }
+      await openFontStepper()
+      const stepper = await page.evaluate(() => {
+        const box = (node) => {
+          const r = node.getBoundingClientRect()
+          return { w: Math.round(r.width), h: Math.round(r.height) }
+        }
+        const minus = document.querySelector('.fs-step-btn[data-step="-1"]')
+        const plus = document.querySelector('.fs-step-btn[data-step="1"]')
+        return {
+          minus: box(minus), plus: box(plus),
+          minusOff: minus.disabled, plusOff: plus.disabled,
+          readout: document.querySelector('.fs-px').textContent,
+          label: minus.getAttribute('aria-label') + ' / ' + plus.getAttribute('aria-label'),
+        }
+      })
+      check(`${label} 步进钮触控目标 44×44`, stepper.minus.w >= 44 && stepper.minus.h >= 44 && stepper.plus.w >= 44 && stepper.plus.h >= 44,
+        `minus ${stepper.minus.w}×${stepper.minus.h} plus ${stepper.plus.w}×${stepper.plus.h}`)
+      check(`${label} 步进钮默认态`, !stepper.minusOff && !stepper.plusOff && stepper.readout === '14px', `${stepper.readout}`)
+      check(`${label} 步进钮可访问名称`, !!stepper.label && !/null/.test(stepper.label), stepper.label)
+      // 步长 1：点一次 + 读数与 CSS 变量同步走。
+      await page.click('.fs-step-btn[data-step="1"]')
+      const after = await page.evaluate(() => ({
+        readout: document.querySelector('.fs-px').textContent,
+        scale: getComputedStyle(document.documentElement).getPropertyValue('--font-scale').trim(),
+      }))
+      check(`${label} 步进一次 +1px`, after.readout === '15px' && after.scale === '1', `${after.readout} scale ${after.scale}`)
+      // Esc 在字号页只退回设置页（面板不关，#app 仍 inert）：退到面板关闭再回列表。
+      for (let i = 0; i < 3 && await page.locator('.sheet').count(); i++) {
+        await page.keyboard.press('Escape')
+        await page.waitForTimeout(80)
+      }
+      await page.waitForSelector('.sheet', { state: 'detached', timeout: 5000 })
+      // 发版手测（tools/e2e/release-smoke.mjs）同款测量，在列表页做：字号要真实
+      // 作用到列表文字，从默认起步 +3 后变大、重置后还原。
+      await page.click('.hd .back')
+      await page.waitForSelector('.srow .t', { timeout: 5000 })
+      await openFontStepper()
+      const listSize = () => page.evaluate(() => {
+        const node = document.querySelector('.srow .t, .ws-name')
+        return node ? getComputedStyle(node).fontSize : ''
+      })
+      await page.click('.fs-reset')
+      const sizeBase = await listSize()
+      for (let i = 0; i < 3; i++) await page.click('.fs-step-btn[data-step="1"]')
+      const sizeUp = await listSize()
+      await page.click('.fs-reset')
+      const sizeBack = await listSize()
+      check(`${label} 字号作用于列表文字`, sizeUp !== sizeBase && sizeBack === sizeBase, `${sizeBase} -> ${sizeUp} -> ${sizeBack}`)
+      await page.waitForSelector('.sheet', { state: 'detached', timeout: 5000 }).catch(() => {})
+
+      // 两端 disabled：预置存档重载后按钮到界禁用（存档在新格式下直接生效）。
+      for (const [px, off] of [[10, 'minus'], [22, 'plus']]) {
+        await page.evaluate((v) => {
+          localStorage.setItem('dsh-web-mobile-pmsfh:font', JSON.stringify({ px: v, family: 'sans' }))
+        }, px)
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        // reload 沿 hash 路由回到会话页：等任一视图渲染完即可，设置入口在页头。
+        await page.waitForSelector('.srow, .chat', { timeout: 10000 })
+        await openFontStepper()
+        const ends = await page.evaluate(() => ({
+          minusOff: document.querySelector('.fs-step-btn[data-step="-1"]').disabled,
+          plusOff: document.querySelector('.fs-step-btn[data-step="1"]').disabled,
+          readout: document.querySelector('.fs-px').textContent,
+        }))
+        check(`${label} 步进两端禁用 @${px}px`, off === 'minus' ? ends.minusOff && !ends.plusOff : ends.plusOff && !ends.minusOff,
+          `${ends.readout} minus:${ends.minusOff} plus:${ends.plusOff}`)
+        await page.keyboard.press('Escape')
+        await page.waitForSelector('.sheet', { state: 'detached', timeout: 5000 }).catch(() => {})
+      }
+      await page.evaluate(() => localStorage.removeItem('dsh-web-mobile-pmsfh:font'))
+
+      // 语言页选项行：与字号页解耦后的独立样式——行高 ≥44、圆点可见、选中行高亮。
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await page.waitForSelector('.srow, .chat', { timeout: 10000 })
+      await page.locator('.hd button', { hasText: '⋯' }).first().click()
+      await page.waitForSelector('.sheet .si-row', { timeout: 5000 })
+      await page.locator('.sheet .si-row').nth(1).click()
+      await page.waitForSelector('.sheet .lang-opt', { timeout: 5000 })
+      const langRows = await page.evaluate(() => {
+        const rows = [...document.querySelectorAll('.sheet .lang-opt')]
+        const measure = (node) => {
+          const r = node.getBoundingClientRect()
+          const dot = node.querySelector('.lang-opt-dot').getBoundingClientRect()
+          const st = getComputedStyle(node)
+          return { w: Math.round(r.width), h: Math.round(r.height), dot: Math.round(dot.width), radius: st.borderRadius, on: node.classList.contains('on'), border: st.borderTopColor }
+        }
+        return rows.map(measure)
+      })
+      check(`${label} 语言页选项行高度`,
+        langRows.length === 2 && langRows.every((r) => r.h >= 44 && r.w >= 300 && r.dot === 18 && r.radius !== '0px'),
+        langRows.map((r) => `${r.w}x${r.h} dot${r.dot}`).join(' '))
+      const onRows = langRows.filter((r) => r.on)
+      check(`${label} 语言页选中行高亮`, onRows.length === 1 && onRows[0].border !== langRows.find((r) => !r.on).border,
+        onRows.map((r) => r.border).join(','))
+      await page.keyboard.press('Escape')
+      await page.waitForSelector('.sheet', { state: 'detached', timeout: 5000 }).catch(() => {})
+    }
+
     check(`${label} console`, errors.length === 0, errors.join(' | '))
   } finally {
     await context.close()

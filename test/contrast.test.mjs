@@ -76,7 +76,7 @@ for (const [mode, block] of [['light', rootBlock], ['dark', darkBlock]]) {
 // 令牌配对守不住选择器：选中态胶囊与待应答胶囊的 color 若改回
 // var(--accent)，令牌值不动、上面的配对仍绿。这里把选择器钉在令牌上。
 test('accent-tinted chips, the selected row and the pending badge stay bound to --accent-text', () => {
-  for (const selector of ['.effort-chip.on', '.fs-opt.on', '.q-opt.on', '.hd .pending', '.queue-chip', '.c-chip', '.sheet-item.active']) {
+  for (const selector of ['.effort-chip.on', '.lang-opt.on', '.q-opt.on', '.hd .pending', '.queue-chip', '.c-chip', '.sheet-item.active']) {
     assert.equal(declOf(css, selector, 'color'), 'var(--accent-text)', `${selector} color`)
   }
 })

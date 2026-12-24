@@ -75,10 +75,11 @@ official code.
   connecting or disconnected; "Open desktop
   version" at the bottom of the list applies to this browsing session only,
   and a floating "📱" button appears in the corner after switching to return to
-  the mobile page; "Font & size" in the settings sheet offers five text sizes
-  (default 15px, largest 20.6px) and three font families (system, serif,
-  monospace) for conversation text, the session list and inputs; option rows
-  inside panels follow the size tier too (they stay on the system font), while
+  the mobile page; "Font & size" in the settings sheet offers a 10–22px text
+  size stepper (default 14px, adjusted with − / +) and three font families
+  (system, serif, monospace) for conversation text, the session list and
+  inputs; option rows inside panels scale with the size too (they stay on the
+  system font), while
   the header, buttons and panel shells keep their size — and the choice is
   saved on the device;
   uses the existing DSH login state with guidance when it expires and a

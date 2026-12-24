@@ -32,7 +32,7 @@ const FIXED = [
   '.sheet-back', '.sheet-nav-title', '.si-value', '.si-chev',
   '.btn-primary', '.btn-ghost', '.effort-chip',
   '.fs-chip', '.fs-status', '.fs-reset', '.fs-pv-title', '.fs-pv-menu', '.fs-pv-btn',
-  '.fs-opt-name', '.fs-opt-px', '.md-code-copy', '.md-code-lang',
+  '.fs-step-btn', '.fs-px', '.md-code-copy', '.md-code-lang',
 ]
 // 阅读内容：对话流、列表文字、面板里供阅读后决策的正文（提问卡选项 .q-opt 与
 // 同卡的 .q-text / .q-detail 同随档位缩放；选项行 .sheet-item 的文字随档位——模型名、

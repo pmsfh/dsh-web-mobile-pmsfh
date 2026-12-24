@@ -1149,8 +1149,7 @@ details.reasoning[open] summary::before { content: '▾ '; }
 /* ── font settings sheet（设置面板的二级页）────────────────────
    面板自身字号固定：本节的 px 都不乘 --font-scale，免得选档时面板自己
    跟着变大变小。入口行 .si-row 是通用选项行 .sheet-item，只有标题随档位，
-   右侧读数 .si-value 仍固定；预览正文 .fs-pv-body 随档位，各档右侧的 Aa 以
-   该档正文实际大小显示（.fs-opt[data-scale]），两者都是用来看效果的。 */
+   右侧读数 .si-value 仍固定；预览正文 .fs-pv-body 随档位，是用来看效果的。 */
 .sheet-item.si-row { display: flex; align-items: center; gap: 8px; }
 /* S4: 带前置图标的选项行（归档、重命名、目录、上传、下载）。 */
 .sheet-item.with-ico { display: flex; align-items: center; gap: 8px; }
@@ -1237,8 +1236,9 @@ details.reasoning[open] summary::before { content: '▾ '; }
   color: var(--text3);
 }
 .fs-meta b { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
-/* 字号：每行一档，右侧 Aa 以该档正文实际大小显示 */
-.fs-opt {
+/* 语言页选项行：每行一种语言，左侧圆点示选中。与字号页解耦——各自独立
+   的类名，改一边不会把另一边的样式带走。本节 px 不乘 --font-scale。 */
+.lang-opt {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1257,8 +1257,8 @@ details.reasoning[open] summary::before { content: '▾ '; }
   -webkit-user-select: none;
   user-select: none;
 }
-.fs-opt:active { background: var(--accent-weak); }
-.fs-opt-dot {
+.lang-opt:active { background: var(--accent-weak); }
+.lang-opt-dot {
   flex: none;
   width: 18px;
   height: 18px;
@@ -1268,28 +1268,48 @@ details.reasoning[open] summary::before { content: '▾ '; }
   align-items: center;
   justify-content: center;
 }
-.fs-opt-dot::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: transparent; }
-.fs-opt-name { flex: 1; font-size: 15px; font-weight: 500; }
-.fs-opt-aa { flex: none; width: 34px; text-align: right; color: var(--text2); line-height: 1; }
-.fs-opt-px {
-  flex: none;
-  min-width: 48px;
-  text-align: right;
-  font-size: 13px;
-  color: var(--text3);
-  font-variant-numeric: tabular-nums;
+.lang-opt-dot::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: transparent; }
+.lang-opt-name { flex: 1; font-size: 15px; font-weight: 500; }
+.lang-opt.on { border-color: var(--accent); background: var(--accent-weak); color: var(--accent-text); }
+.lang-opt.on .lang-opt-dot { border-color: var(--accent); }
+.lang-opt.on .lang-opt-dot::after { background: var(--accent); }
+/* 字号步进：- / 读数 / + 三件套，对齐官方网页端的 px 步进（10–22，步长 1）。
+   按钮固定 44×44 触控目标，到界 disabled；本节 px 不乘 --font-scale。 */
+.fs-step {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin-top: 4px;
 }
-/* 各档 Aa = 正文基准 × 该档倍率（基准只在 :root 的 --font-base 写一次） */
-.fs-opt[data-scale="0.875"] .fs-opt-aa { font-size: calc(var(--font-base) * 0.875); }
-.fs-opt[data-scale="1"] .fs-opt-aa { font-size: var(--font-base); }
-.fs-opt[data-scale="1.125"] .fs-opt-aa { font-size: calc(var(--font-base) * 1.125); }
-.fs-opt[data-scale="1.25"] .fs-opt-aa { font-size: calc(var(--font-base) * 1.25); }
-.fs-opt[data-scale="1.375"] .fs-opt-aa { font-size: calc(var(--font-base) * 1.375); }
-.fs-opt.on { border-color: var(--accent); background: var(--accent-weak); color: var(--accent-text); }
-.fs-opt.on .fs-opt-dot { border-color: var(--accent); }
-.fs-opt.on .fs-opt-dot::after { background: var(--accent); }
-.fs-opt.on .fs-opt-aa { color: var(--accent-text); }
-.fs-opt.on .fs-opt-px { color: var(--accent-text); }
+.fs-step-btn {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.fs-step-btn:active { background: var(--accent-weak); }
+.fs-step-btn:disabled { opacity: .4; cursor: default; }
+.fs-step-btn:disabled:active { background: var(--bg); }
+.fs-px {
+  min-width: 64px;
+  text-align: center;
+  font-size: 17px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
 /* 字体族：三个胶囊骑在 effort-row / effort-chip 上，Aa 用各自字体栈预览 */
 .fs-chip {
   flex: 1;

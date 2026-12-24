@@ -246,11 +246,8 @@
       fontSetting: '字号与字体',
       fontSize: '字号',
       fontFamily: '字体',
-      fontXs: '小',
-      fontSm: '标准',
-      fontMd: '大',
-      fontLg: '特大',
-      fontXl: '超大',
+      fontSmaller: '减小字号',
+      fontLarger: '增大字号',
       fontSans: '系统',
       fontSerif: '衬线',
       fontMono: '等宽',
@@ -430,11 +427,8 @@
       fontSetting: 'Font & size',
       fontSize: 'Text size',
       fontFamily: 'Font',
-      fontXs: 'Small',
-      fontSm: 'Default',
-      fontMd: 'Large',
-      fontLg: 'Extra large',
-      fontXl: 'Extra extra large',
+      fontSmaller: 'Decrease text size',
+      fontLarger: 'Increase text size',
       fontSans: 'System',
       fontSerif: 'Serif',
       fontMono: 'Monospace',
@@ -1122,7 +1116,7 @@
     commands: Object.create(null),  // sessionId -> commands/list 清单（进会话拉一次） rebuild
     view: 'list',
     wsReady: false, // workspace/follow baseline applied (archived ids known)
-    font: { scale: 1, family: 'sans' }, // 正文倍率档位 + 字体族（本机偏好，见 FONT_KEY）
+    font: { px: 14, family: 'sans' }, // 正文字号（整数 px）+ 字体族（本机偏好，见 FONT_KEY）
     modelCatalog: null,
     attachments: Object.create(null),
     uploads: Object.create(null), // sessionId -> { name }：上传中的占位 chip（成功/失败即清）
@@ -1277,16 +1271,22 @@
 
   // 【数据层】字号字体本机偏好
   // ── font prefs（设置面板「字号与字体」）──────────────────────
-  // 纯本机偏好：没有服务端设置接口，落 localStorage。正文基准乘档位倍率 =
-  // CSS 变量 --font-scale，字体族换 --font-family；app.css 里只有阅读内容引用
-  // 这两个变量，页头、面板等固定区保持裸 px 与系统字体。字体栈与基准
-  // 字号只在 app.css 写一次（--font-<id> 与 --font-base）：这里只存档位与
-  // 字体 id，按 var() 引用、从 CSS 读回基准，不存第二份（读不到时的兜底 15 与
-  // 样式表同值，测试对账）。读档按白名单校验：
-  // 档位只认五个预设值、字体只认三个枚举，存档被手改或写坏时回默认。
+  // 纯本机偏好：移动页暂未接入宿主设置，落 localStorage。正文字号（整数
+  // px）除以基准换算成 CSS 变量 --font-scale，全部阅读内容按同一倍率等比
+  // 缩放；字体族换 --font-family。app.css 里只有阅读内容引用这两个变量，
+  // 页头、面板等固定区保持裸 px 与系统字体。字体栈与基准字号只在 app.css
+  // 写一次（--font-<id> 与 --font-base）：这里只存 px 与字体 id，按 var()
+  // 引用、从 CSS 读回基准，不存第二份（读不到时的兜底 15 与样式表同值，
+  // 测试对账）。读档校验：px 必须是 10–22 的整数、字体只认三个枚举；
+  // 旧五档倍率存档按迁移表换成整数 px，字号无效回默认 14、字体无效回 sans。
   var FONT_KEY = 'dsh-web-mobile-pmsfh:font'
-  /** @type {{ scale: number }[]} */
-  var FONT_SCALES = [{ scale: 0.875 }, { scale: 1 }, { scale: 1.125 }, { scale: 1.25 }, { scale: 1.375 }]
+  /** 正文字号范围：与官方网页端一致（dsh-client-ui-theme 的 text 规格），整数 px 步进 */
+  var FONT_MIN_PX = 10
+  var FONT_MAX_PX = 22
+  var FONT_DEFAULT_PX = 14
+  /** 旧版五档倍率 → 整数 px 的迁移表（倍率 × 15px 基准就近取整）；存档带 px 字段即新格式
+   * @type {Record<string, number>} */
+  var FONT_LEGACY_SCALES = { 0.875: 13, 1: 15, 1.125: 17, 1.25: 19, 1.375: 21 }
   /** 字体 id，同时是 app.css 里 --font-<id> 的后缀 */
   var FONT_FAMILIES = ['sans', 'serif', 'mono']
   /** @returns {number} 正文基准 px，读 app.css 的 --font-base；样式表未就绪或值不是 px 时回 15 */
@@ -1294,8 +1294,8 @@
     return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--font-base')) || 15
   }
   var FONT_BASE_PX = fontBasePx()
-  /** @returns {{ scale: number, family: string }} */
-  function fontDefaults() { return { scale: 1, family: 'sans' } }
+  /** @returns {{ px: number, family: string }} */
+  function fontDefaults() { return { px: FONT_DEFAULT_PX, family: 'sans' } }
   function loadFontPrefs() {
     var out = fontDefaults()
     try {
@@ -1303,10 +1303,19 @@
       if (!raw) return out
       var v = JSON.parse(raw)
       if (!v || typeof v !== 'object') return out
-      if (typeof v.scale === 'number') {
-        for (var i = 0; i < FONT_SCALES.length; i++) if (FONT_SCALES[i].scale === v.scale) out.scale = v.scale
+      var legacy = false
+      if (typeof v.px === 'number' && v.px === Math.round(v.px) && v.px >= FONT_MIN_PX && v.px <= FONT_MAX_PX) {
+        out.px = v.px
+      } else if (typeof v.scale === 'number' && FONT_LEGACY_SCALES[String(v.scale)] !== undefined) {
+        // 旧五档倍率存档：按迁移表换算成整数 px（旧 scale=1 迁到 15px 而非新默认 14）
+        legacy = true
+        out.px = FONT_LEGACY_SCALES[String(v.scale)]
+      } else if (v.px !== undefined || v.scale !== undefined) {
+        // 字号字段存在但无效（越界 / 非整数 / 不认识的档位）：回默认 14，存档重写
+        legacy = true
       }
       for (var j = 0; j < FONT_FAMILIES.length; j++) if (FONT_FAMILIES[j] === v.family) out.family = v.family
+      if (legacy) localStorage.setItem(FONT_KEY, JSON.stringify(out))
     } catch (e) {}
     return out
   }
@@ -1314,29 +1323,26 @@
     try { localStorage.setItem(FONT_KEY, JSON.stringify(state.font)) } catch (e) {}
   }
   // 只改 CSS 变量，不动 DOM：所有缩放区选择器都是 calc(Npx * var(--font-scale))。
+  // 换算基准保持 15px：--font-scale = px / 15，其余阅读内容按比例同步缩放。
   // 字体只写 var(--font-<id>) 引用，字体栈本身不离开 app.css。
   function applyFontPrefs() {
     var rootStyle = document.documentElement.style
-    rootStyle.setProperty('--font-scale', String(state.font.scale))
+    rootStyle.setProperty('--font-scale', String(state.font.px / FONT_BASE_PX))
     rootStyle.setProperty('--font-family', 'var(--font-' + state.font.family + ')')
   }
   // 词条用点访问而不过 T[key]：test/i18n-keys 靠静态用点对账两套词典。
-  /** @param {number} v */
-  function fontScaleLabel(v) {
-    return v === 0.875 ? T.fontXs : v === 1 ? T.fontSm : v === 1.125 ? T.fontMd : v === 1.25 ? T.fontLg : T.fontXl
-  }
   /** @param {string} id */
   function fontFamilyLabel(id) {
     return id === 'serif' ? T.fontSerif : id === 'mono' ? T.fontMono : T.fontSans
   }
-  // 「大 · 16.9px」；字体非系统时追加「· 衬线」
+  // 「16px」；字体非系统时追加「· 衬线」
   function fontPrefLabel() {
-    var label = fontScaleLabel(state.font.scale) + ' · ' + (FONT_BASE_PX * state.font.scale).toFixed(1) + 'px'
+    var label = state.font.px + 'px'
     if (state.font.family !== 'sans') label += ' · ' + fontFamilyLabel(state.font.family)
     return label
   }
   function fontIsCustom() {
-    return state.font.scale !== 1 || state.font.family !== 'sans'
+    return state.font.px !== FONT_DEFAULT_PX || state.font.family !== 'sans'
   }
   state.font = loadFontPrefs()
   applyFontPrefs()
@@ -1428,7 +1434,7 @@
   function menuLabel() {
     return state.view === 'chat' ? T.more : T.settings
   }
-  // 设置面板：标题 + 「字号与字体」（二级页入口，右侧显示当前档位）+ 「退出登录」。
+  // 设置面板：标题 + 「字号与字体」（二级页入口，右侧显示当前字号）+ 「退出登录」。
   function openSettingsSheet() {
     openSheet(function (/** @type {any} */ sheet) { renderSettingsSheet(sheet) }, menuLabel())
   }
@@ -1505,7 +1511,7 @@
     try { box.focus({ preventScroll: true }) } catch (/** @type {any} */ e) { box.focus() }
   }
   // 字号与字体：设置面板的二级页，复用同一面板壳原地重渲染（模型面板同款）。
-  // 选中即生效并落盘，面板不关，方便对着预览多试几档；面板自身字号与字体固定。
+  // 点按即生效并落盘，面板不关，方便对着预览逐步试；面板自身字号与字体固定。
   /** @param {any} sheet */
   function renderFontSheet(sheet) {
     sheet.textContent = ''
@@ -1524,7 +1530,7 @@
     nav.appendChild(el('div', 'sheet-nav-title', T.fontSetting))
     sheet.appendChild(nav)
 
-    // 预览：标题栏与按钮固定，正文随档位（纯装饰，读屏跳过）
+    // 预览：标题栏与按钮固定，正文随字号（纯装饰，读屏跳过）
     var pv = el('div', 'fs-preview')
     pv.setAttribute('aria-hidden', 'true')
     var pvHd = el('div', 'fs-pv-hd')
@@ -1543,29 +1549,27 @@
     sheet.appendChild(meta)
 
     sheet.appendChild(el('div', 'sheet-sec', T.fontSize))
-    var opts = el('div', null)
-    opts.setAttribute('role', 'radiogroup')
-    opts.setAttribute('aria-label', T.fontSize)
-    for (var i = 0; i < FONT_SCALES.length; i++) {
-      (function (s) {
-        var b = el('button', 'fs-opt')
-        b.setAttribute('type', 'button')
-        b.setAttribute('role', 'radio')
-        b.setAttribute('data-scale', String(s.scale))
-        var dot = el('span', 'fs-opt-dot')
-        dot.setAttribute('aria-hidden', 'true')
-        b.appendChild(dot)
-        b.appendChild(el('span', 'fs-opt-name', fontScaleLabel(s.scale)))
-        var aa = el('span', 'fs-opt-aa', 'Aa')
-        aa.setAttribute('aria-hidden', 'true')
-        b.appendChild(aa)
-        b.appendChild(el('span', 'fs-opt-px', (FONT_BASE_PX * s.scale).toFixed(1) + 'px'))
-        b.addEventListener('click', function () { setFontScale(s.scale, sheet) })
-        opts.appendChild(b)
-      })(FONT_SCALES[i])
-    }
-    sheet.appendChild(opts)
-    wireRadioGroup(opts)
+    // 与官方网页端一致的 -/+ 步进：点按步长 1px，到界禁用；触控目标 44×44。
+    var step = el('div', 'fs-step')
+    step.setAttribute('role', 'group')
+    step.setAttribute('aria-label', T.fontSize)
+    var minus = el('button', 'fs-step-btn', '−')
+    minus.setAttribute('type', 'button')
+    minus.setAttribute('aria-label', T.fontSmaller)
+    minus.setAttribute('data-step', '-1')
+    minus.addEventListener('click', function () { stepFont(-1, sheet) })
+    // 读数不另加 aria-live：每次步进后保存状态行（role=status）都会播报
+    // 「已保存 · Npx」，读数再播一次就成了双报。
+    var pxRead = el('span', 'fs-px', state.font.px + 'px')
+    var plus = el('button', 'fs-step-btn', '+')
+    plus.setAttribute('type', 'button')
+    plus.setAttribute('aria-label', T.fontLarger)
+    plus.setAttribute('data-step', '1')
+    plus.addEventListener('click', function () { stepFont(1, sheet) })
+    step.appendChild(minus)
+    step.appendChild(pxRead)
+    step.appendChild(plus)
+    sheet.appendChild(step)
 
     sheet.appendChild(el('div', 'sheet-sec', T.fontFamily))
     var chips = el('div', 'effort-row')
@@ -1617,19 +1621,21 @@
       items[to].click()
     })
   }
-  // 选中态、读数与保存状态随当前偏好同步（选档 / 换字体 / 恢复默认后调用）。
-  // roving tabindex：每组只有选中项占一个 Tab 位，其余靠方向键到达。
+  // 读数、两端禁用态、字体选中态与保存状态随当前偏好同步（步进 / 换字体 /
+  // 恢复默认后调用）。字体组用 roving tabindex：只有选中项占一个 Tab 位，
+  // 其余靠方向键到达；步进按钮是两个普通 Tab 位。
   // saved：本次是否真的写入了存档；刚打开面板时为 false，状态行留空。
   /** @param {any} sheet @param {boolean} saved */
   function syncFontSheet(sheet, saved) {
     if (!sheet.isConnected) return
-    var opts = sheet.querySelectorAll('.fs-opt')
-    for (var i = 0; i < opts.length; i++) {
-      var on = Number(opts[i].getAttribute('data-scale')) === state.font.scale
-      opts[i].classList.toggle('on', on)
-      opts[i].setAttribute('aria-checked', on ? 'true' : 'false')
-      opts[i].tabIndex = on ? 0 : -1
+    var pxRead = sheet.querySelector('.fs-px')
+    if (pxRead) {
+      pxRead.textContent = state.font.px + 'px'
     }
+    var minus = sheet.querySelector('.fs-step-btn[data-step="-1"]')
+    if (minus) minus.disabled = state.font.px <= FONT_MIN_PX
+    var plus = sheet.querySelector('.fs-step-btn[data-step="1"]')
+    if (plus) plus.disabled = state.font.px >= FONT_MAX_PX
     var chips = sheet.querySelectorAll('.fs-chip')
     for (var j = 0; j < chips.length; j++) {
       var on2 = chips[j].getAttribute('data-family') === state.font.family
@@ -1638,14 +1644,15 @@
       chips[j].tabIndex = on2 ? 0 : -1
     }
     var px = sheet.querySelector('.fs-meta b')
-    if (px) px.textContent = (FONT_BASE_PX * state.font.scale).toFixed(1) + 'px'
+    if (px) px.textContent = state.font.px + 'px'
     var st = sheet.querySelector('.fs-status')
     if (st) st.textContent = saved ? T.fontSaved + ' · ' + fontPrefLabel() : ''
   }
-  /** @param {number} v @param {any} sheet */
-  function setFontScale(v, sheet) {
-    if (state.font.scale === v) return // 已是当前档：不重写存档
-    state.font.scale = v
+  /** @param {number} dir @param {any} sheet */
+  function stepFont(dir, sheet) {
+    var next = Math.min(FONT_MAX_PX, Math.max(FONT_MIN_PX, state.font.px + dir))
+    if (next === state.font.px) return // 到界：按钮已禁用，这里兜底不重写存档
+    state.font.px = next
     commitFontPrefs(sheet)
   }
   /** @param {string} id @param {any} sheet */
@@ -1666,7 +1673,7 @@
     saveFontPrefs()
     syncFontSheet(sheet, true)
     // #47-3: 在底部看最新时切档，内容高度变化会把视口抬离底部（长会话
-    // 实测 177px）。stick 是明确的粘底意图，档位切换后重新钉住；不在
+    // 实测 177px）。stick 是明确的粘底意图，调字号后重新钉住；不在
     // 底部（正在翻历史）时不强行拉回。
     if (chat && state.view === 'chat' && chat.stick) scrollBottom(chat.box)
   }
@@ -1704,14 +1711,14 @@
     ]
     for (var i = 0; i < LANGS.length; i++) {
       (function (l) {
-        var b = el('button', 'fs-opt lang-opt')
+        var b = el('button', 'lang-opt')
         b.setAttribute('type', 'button')
         b.setAttribute('role', 'radio')
         b.setAttribute('data-lang', l.id)
-        var dot = el('span', 'fs-opt-dot')
+        var dot = el('span', 'lang-opt-dot')
         dot.setAttribute('aria-hidden', 'true')
         b.appendChild(dot)
-        b.appendChild(el('span', 'fs-opt-name', l.name))
+        b.appendChild(el('span', 'lang-opt-name', l.name))
         b.addEventListener('click', function () { setUiLang(l.id) })
         opts.appendChild(b)
       })(LANGS[i])

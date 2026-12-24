@@ -979,8 +979,8 @@ test('font-size changes keep a bottom-stuck view pinned and never drag history b
   app.document.querySelector('.hd button[aria-label="More"]').click()
   await waitFor(() => app.document.querySelector('.sheet .si-row'))
   app.document.querySelector('.sheet .si-row').click()
-  await waitFor(() => app.document.querySelectorAll('.sheet .fs-opt').length === 5)
-  app.document.querySelector('.sheet .fs-opt[data-scale="1.125"]').click()
+  await waitFor(() => app.document.querySelectorAll('.sheet .fs-step-btn').length === 2)
+  app.document.querySelector('.sheet .fs-step-btn[data-step="1"]').click()
   assert.equal(state.top, 10000, 'a pinned view re-pins to the bottom after the change')
   // 正在翻历史（不在底部）时切档：视口不被强行拉回。先等切 1.125 档的
   // 忽略窗口与再钉 rAF 都走完，再把视口摆到历史位置触发手势——顺序不能
@@ -988,7 +988,7 @@ test('font-size changes keep a bottom-stuck view pinned and never drag history b
   await sleep(220)
   state.top = 2000
   app.document.querySelector('.chat').dispatchEvent(scrollEvt(app))
-  app.document.querySelector('.sheet .fs-opt[data-scale="1"]').click()
+  app.document.querySelector('.sheet .fs-step-btn[data-step="-1"]').click()
   assert.equal(state.top, 2000, 'an unpinned view is left alone')
   assert.deepEqual(app.errors, [])
 })
@@ -1879,14 +1879,14 @@ const cssVar = (app, name) => app.document.documentElement.style.getPropertyValu
 // 行内变量写的是 var(--font-<id>) 引用；解析后的字体栈从 computed style 取。
 const cssComputed = (app, name) => app.window.getComputedStyle(app.document.documentElement).getPropertyValue(name)
 const key = (app, target, k) => target.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: k, bubbles: true }))
-const tabStops = (root, selector) => [...root.querySelectorAll(selector)].filter((node) => node.tabIndex === 0).map((node) => node.dataset.scale || node.dataset.family || node.dataset.lang)
+const tabStops = (root, selector) => [...root.querySelectorAll(selector)].filter((node) => node.tabIndex === 0).map((node) => node.dataset.scale || node.dataset.family || node.dataset.lang || node.dataset.step)
 
 async function openFontPanel(app) {
   await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
   app.document.querySelector('.hd button[aria-label="Settings"]').click()
   await waitFor(() => app.document.querySelector('.sheet .si-row'))
   app.document.querySelector('.sheet .si-row').click()
-  await waitFor(() => app.document.querySelectorAll('.sheet .fs-opt').length === 5)
+  await waitFor(() => app.document.querySelectorAll('.sheet .fs-step-btn').length === 2)
   return app.document.querySelector('.sheet')
 }
 
@@ -1908,53 +1908,55 @@ test('settings sheet lists the font entry above sign-out and re-renders in place
   // 语言读数显示生效语言本身（jsdom 默认 en-US → English），不随词条翻译。
   assert.equal(rows[1].querySelector('.si-value').textContent, 'English')
   assert.equal(rows[2].textContent, 'Sign out')
-  assert.equal(rows[0].querySelector('.si-value').textContent, 'Default · 15.0px')
+  assert.equal(rows[0].querySelector('.si-value').textContent, '14px')
   assert.equal(rows[0].querySelector('.si-value.is-custom'), null)
-  assert.equal(cssVar(app, '--font-scale'), '1')
+  assert.equal(cssVar(app, '--font-scale'), String(14 / 15))
 
   rows[0].click()
-  await waitFor(() => sheet.querySelectorAll('.fs-opt').length === 5)
+  await waitFor(() => sheet.querySelectorAll('.fs-step-btn').length === 2)
   assert.equal(app.document.querySelectorAll('.sheet').length, 1, 'same shell — no second dialog')
   assert.equal(sheet.getAttribute('aria-label'), 'Font & size')
   assert.equal(app.document.activeElement, sheet, 'focus lands on the re-labelled dialog')
   assert.equal(sheet.querySelector('.sheet-nav-title').textContent, 'Font & size')
   assert.equal(sheet.querySelector('.sheet-back').textContent, '‹ Settings')
+  // 与官方网页端一致的 -/+ 步进：两个触控钮（可访问名称）夹一个整数 px 读数。
   assert.deepEqual(
-    [...sheet.querySelectorAll('.fs-opt')].map((node) => [
-      node.getAttribute('data-scale'), node.getAttribute('role'), node.getAttribute('aria-checked'),
-      node.querySelector('.fs-opt-name').textContent, node.querySelector('.fs-opt-px').textContent,
+    [...sheet.querySelectorAll('.fs-step-btn')].map((node) => [
+      node.getAttribute('data-step'), node.getAttribute('aria-label'), node.disabled,
     ]),
-    [
-      ['0.875', 'radio', 'false', 'Small', '13.1px'],
-      ['1', 'radio', 'true', 'Default', '15.0px'],
-      ['1.125', 'radio', 'false', 'Large', '16.9px'],
-      ['1.25', 'radio', 'false', 'Extra large', '18.8px'],
-      ['1.375', 'radio', 'false', 'Extra extra large', '20.6px'],
-    ],
+    [['-1', 'Decrease text size', false], ['1', 'Increase text size', false]],
   )
+  assert.equal(sheet.querySelector('.fs-step').getAttribute('role'), 'group')
+  assert.equal(sheet.querySelector('.fs-px').textContent, '14px')
   assert.deepEqual(
     [...sheet.querySelectorAll('.fs-chip')].map((node) => [
       node.getAttribute('data-family'), node.getAttribute('aria-checked'), node.textContent,
     ]),
     [['sans', 'true', 'AaSystem'], ['serif', 'false', 'AaSerif'], ['mono', 'false', 'AaMonospace']],
   )
-  assert.equal(sheet.querySelector('.fs-meta b').textContent, '15.0px')
+  assert.equal(sheet.querySelector('.fs-meta b').textContent, '14px')
   // Nothing has been written yet: the status line stays empty until a real change.
   assert.equal(sheet.querySelector('.fs-status').textContent, '')
   assert.equal(sheet.querySelector('.fs-status').getAttribute('role'), 'status')
-  // Roving tabindex: one Tab stop per group, on the checked option.
-  assert.deepEqual(tabStops(sheet, '.fs-opt'), ['1'])
+  // Roving tabindex on the family group; both stepper buttons are plain Tab stops.
   assert.deepEqual(tabStops(sheet, '.fs-chip'), ['sans'])
+  assert.deepEqual(tabStops(sheet, '.fs-step-btn'), ['-1', '1'])
 
-  // Re-picking the current level is a no-op: nothing is written until a real change.
-  sheet.querySelector('.fs-opt[data-scale="1"]').click()
+  // Stepping is 1px each way and every change is written at once.
+  sheet.querySelector('.fs-step-btn[data-step="1"]').click()
+  assert.equal(cssVar(app, '--font-scale'), '1')
+  assert.equal(sheet.querySelector('.fs-px').textContent, '15px')
+  assert.equal(app.window.localStorage.getItem(FONT_KEY), '{"px":15,"family":"sans"}')
+  sheet.querySelector('.fs-step-btn[data-step="-1"]').click()
+  assert.equal(cssVar(app, '--font-scale'), String(14 / 15))
+  assert.equal(app.window.localStorage.getItem(FONT_KEY), '{"px":14,"family":"sans"}')
+  // Re-picking the current family stays a no-op.
   sheet.querySelector('.fs-chip[data-family="sans"]').click()
-  assert.equal(app.window.localStorage.getItem(FONT_KEY), null)
-  assert.equal(sheet.querySelector('.fs-status').textContent, '')
+  assert.equal(app.window.localStorage.getItem(FONT_KEY), '{"px":14,"family":"sans"}')
 
   sheet.querySelector('.sheet-back').click()
   await waitFor(() => app.document.querySelector('.sheet .si-row'))
-  assert.equal(app.document.querySelectorAll('.fs-opt').length, 0)
+  assert.equal(app.document.querySelectorAll('.fs-step-btn').length, 0)
   assert.equal(sheet.getAttribute('aria-label'), 'Settings')
   assert.deepEqual(app.errors, [])
 })
@@ -1988,7 +1990,7 @@ test('language panel: picking the other language persists it and reloads the pag
   assert.deepEqual(
     [...sheet.querySelectorAll('.lang-opt')].map((node) => [
       node.getAttribute('data-lang'), node.getAttribute('role'), node.getAttribute('aria-checked'),
-      node.querySelector('.fs-opt-name').textContent,
+      node.querySelector('.lang-opt-name').textContent,
     ]),
     [
       ['zh', 'radio', 'false', '中文'],
@@ -2053,17 +2055,15 @@ test('picking a size or family applies at once, keeps the panel open and persist
   t.after(() => app.dom.window.close())
   const sheet = await openFontPanel(app)
 
-  sheet.querySelector('.fs-opt[data-scale="1.125"]').click()
-  assert.equal(cssVar(app, '--font-scale'), '1.125')
-  assert.deepEqual(tabStops(sheet, '.fs-opt'), ['1.125'])
-  assert.equal(app.window.localStorage.getItem(FONT_KEY), '{"scale":1.125,"family":"sans"}')
+  sheet.querySelector('.fs-step-btn[data-step="1"]').click()
+  sheet.querySelector('.fs-step-btn[data-step="1"]').click()
+  assert.equal(cssVar(app, '--font-scale'), String(16 / 15))
+  assert.equal(app.window.localStorage.getItem(FONT_KEY), '{"px":16,"family":"sans"}')
   assert.equal(app.document.querySelector('.sheet'), sheet, 'panel stays open for preview')
   assert.equal(app.document.getElementById('app').inert, true)
-  assert.equal(sheet.querySelectorAll('.fs-opt.on').length, 1)
-  assert.equal(sheet.querySelector('.fs-opt.on').getAttribute('data-scale'), '1.125')
-  assert.equal(sheet.querySelector('.fs-opt[data-scale="1"]').getAttribute('aria-checked'), 'false')
-  assert.equal(sheet.querySelector('.fs-meta b').textContent, '16.9px')
-  assert.equal(sheet.querySelector('.fs-status').textContent, 'Saved on this device · Large · 16.9px')
+  assert.equal(sheet.querySelector('.fs-px').textContent, '16px')
+  assert.equal(sheet.querySelector('.fs-meta b').textContent, '16px')
+  assert.equal(sheet.querySelector('.fs-status').textContent, 'Saved on this device · 16px')
 
   sheet.querySelector('.fs-chip[data-family="serif"]').click()
   assert.deepEqual(tabStops(sheet, '.fs-chip'), ['serif'])
@@ -2071,78 +2071,131 @@ test('picking a size or family applies at once, keeps the panel open and persist
   assert.equal(cssVar(app, '--font-family'), 'var(--font-serif)')
   assert.equal(cssComputed(app, '--font-family'), cssComputed(app, '--font-serif'))
   assert.match(cssComputed(app, '--font-family'), /Songti SC/)
-  assert.equal(app.window.localStorage.getItem(FONT_KEY), '{"scale":1.125,"family":"serif"}')
+  assert.equal(app.window.localStorage.getItem(FONT_KEY), '{"px":16,"family":"serif"}')
   assert.equal(sheet.querySelectorAll('.fs-chip.on').length, 1)
   assert.equal(sheet.querySelector('.fs-chip.on').getAttribute('data-family'), 'serif')
-  assert.equal(sheet.querySelector('.fs-status').textContent, 'Saved on this device · Large · 16.9px · Serif')
+  assert.equal(sheet.querySelector('.fs-status').textContent, 'Saved on this device · 16px · Serif')
 
   // Back on the settings page the entry row mirrors the new setting.
   sheet.querySelector('.sheet-back').click()
   const value = app.document.querySelector('.sheet .si-value')
-  assert.equal(value.textContent, 'Large · 16.9px · Serif')
+  assert.equal(value.textContent, '16px · Serif')
   assert.ok(value.classList.contains('is-custom'))
 
   app.document.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   await waitFor(() => !app.document.querySelector('.sheet'))
-  assert.equal(cssVar(app, '--font-scale'), '1.125', 'closing the panel keeps the setting')
+  assert.equal(cssVar(app, '--font-scale'), String(16 / 15), 'closing the panel keeps the setting')
   assert.deepEqual(app.errors, [])
 })
 
-test('saved font prefs apply at boot; anything outside the whitelist falls back to defaults', async (t) => {
-  const good = createApp({ storage: { [FONT_KEY]: '{"scale":1.25,"family":"mono"}' } })
+test('saved font prefs apply at boot; legacy scales migrate and bad values fall back', async (t) => {
+  const good = createApp({ storage: { [FONT_KEY]: '{"px":19,"family":"mono"}' } })
   t.after(() => good.dom.window.close())
-  assert.equal(cssVar(good, '--font-scale'), '1.25', 'applied while app.js boots')
+  assert.equal(cssVar(good, '--font-scale'), String(19 / 15), 'applied while app.js boots')
   assert.match(cssComputed(good, '--font-family'), /ui-monospace/)
   const sheet = await openFontPanel(good)
-  assert.equal(sheet.querySelector('.fs-opt.on').getAttribute('data-scale'), '1.25')
+  assert.equal(sheet.querySelector('.fs-px').textContent, '19px')
   assert.equal(sheet.querySelector('.fs-chip.on').getAttribute('data-family'), 'mono')
   // Saved earlier, not in this visit: opening the panel alone never claims a save.
   assert.equal(sheet.querySelector('.fs-status').textContent, '')
-  assert.deepEqual(tabStops(sheet, '.fs-opt'), ['1.25'])
   assert.deepEqual(tabStops(sheet, '.fs-chip'), ['mono'])
   assert.deepEqual(good.errors, [])
 
-  // [stored value, expected settings-row label]: scale must be one of the five preset
-  // numbers, family one of the three ids; each field falls back on its own.
+  // 旧五档倍率存档按迁移表换成整数 px（倍率 × 15 基准就近取整）并按新格式重写。
+  for (const [scale, px] of [[0.875, 13], [1, 15], [1.125, 17], [1.25, 19], [1.375, 21]]) {
+    const app = createApp({ storage: { [FONT_KEY]: JSON.stringify({ scale, family: 'sans' }) } })
+    t.after(() => app.dom.window.close())
+    await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+    assert.equal(cssVar(app, '--font-scale'), String(px / 15), `scale ${scale} -> ${px}px`)
+    assert.equal(app.window.localStorage.getItem(FONT_KEY), JSON.stringify({ px, family: 'sans' }), 'rewritten in the new format')
+    assert.equal(app.document.querySelector('.sheet .si-value'), null, 'settings sheet not open yet')
+  }
+
+  // [stored value, expected settings-row label]: px must be an integer within 10–22,
+  // family one of the three ids; each field falls back on its own. Numeric-ish
+  // size fields rewrite the archive at boot; unparseable junk is left untouched.
   const dirty = [
-    ['{"scale":1.07,"family":"comic"}', 'Default · 15.0px'],
-    ['{"scale":"1.25","family":"serif"}', 'Default · 15.0px · Serif'],
-    ['{"scale":1.25,"family":"comic"}', 'Extra large · 18.8px'],
-    ['{not json', 'Default · 15.0px'],
-    ['[]', 'Default · 15.0px'],
-    ['null', 'Default · 15.0px'],
+    ['{"px":9,"family":"comic"}', '14px', true],
+    ['{"px":23,"family":"serif"}', '14px · Serif', true],
+    ['{"px":15.5,"family":"sans"}', '14px', true],
+    ['{"px":"15","family":"sans"}', '14px', true],
+    ['{"scale":1.07,"family":"serif"}', '14px · Serif', true],
+    ['{not json', '14px', false],
+    ['[]', '14px', false],
+    ['null', '14px', false],
   ]
-  for (const [raw, label] of dirty) {
+  for (const [raw, label, rewritten] of dirty) {
     const app = createApp({ storage: { [FONT_KEY]: raw } })
     t.after(() => app.dom.window.close())
     await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
     app.document.querySelector('.hd button[aria-label="Settings"]').click()
     await waitFor(() => app.document.querySelector('.sheet .si-value'))
     assert.equal(app.document.querySelector('.sheet .si-value').textContent, label, raw)
-    assert.equal(cssVar(app, '--font-family'), label.endsWith('Serif') ? 'var(--font-serif)' : 'var(--font-sans)', raw)
-    assert.equal(app.window.localStorage.getItem(FONT_KEY), raw, 'boot never rewrites the stored value')
+    assert.equal(cssVar(app, '--font-family'), label.endsWith('Serif') ? 'var(--font-serif)' : 'var(--font-sans)')
+    const stored = app.window.localStorage.getItem(FONT_KEY)
+    if (rewritten) assert.equal(stored, JSON.stringify({ px: 14, family: label.endsWith('Serif') ? 'serif' : 'sans' }), `boot rewrites: ${raw}`)
+    else assert.equal(stored, raw, `boot leaves junk alone: ${raw}`)
     assert.deepEqual(app.errors, [])
   }
 })
 
-test('reset returns to defaults, writes them back and keeps the panel open', async (t) => {
-  const app = createApp({ storage: { [FONT_KEY]: '{"scale":1.375,"family":"serif"}' } })
+test('stepping stops at both ends: the boundary button is disabled and tapping it changes nothing', async (t) => {
+  const app = createApp({ storage: { [FONT_KEY]: '{"px":20,"family":"sans"}' } })
   t.after(() => app.dom.window.close())
   const sheet = await openFontPanel(app)
-  assert.equal(sheet.querySelector('.fs-opt.on').getAttribute('data-scale'), '1.375')
+  const minus = () => sheet.querySelector('.fs-step-btn[data-step="-1"]')
+  const plus = () => sheet.querySelector('.fs-step-btn[data-step="1"]')
+  const read = () => sheet.querySelector('.fs-px').textContent
+  const tap = (node) => node.dispatchEvent(new app.window.MouseEvent('click', { bubbles: true }))
+
+  // Up to 22px: + goes disabled there, and a forced click on it neither moves
+  // the readout nor rewrites the archive (the handler also clamps as a backstop).
+  plus().click()
+  plus().click()
+  assert.equal(read(), '22px')
+  assert.equal(plus().disabled, true)
+  assert.equal(minus().disabled, false)
+  const storedAtMax = app.window.localStorage.getItem(FONT_KEY)
+  tap(plus()) // disabled buttons swallow real clicks; bypass to prove the clamp
+  assert.equal(read(), '22px')
+  assert.equal(cssVar(app, '--font-scale'), String(22 / 15))
+  assert.equal(app.window.localStorage.getItem(FONT_KEY), storedAtMax)
+
+  // Down to 10px: - goes disabled there, same guarantees.
+  for (let i = 0; i < 12; i++) minus().click()
+  assert.equal(read(), '10px')
+  assert.equal(minus().disabled, true)
+  assert.equal(plus().disabled, false)
+  const storedAtMin = app.window.localStorage.getItem(FONT_KEY)
+  tap(minus())
+  assert.equal(read(), '10px')
+  assert.equal(cssVar(app, '--font-scale'), String(10 / 15))
+  assert.equal(app.window.localStorage.getItem(FONT_KEY), storedAtMin)
+
+  // Moving away from the end re-enables the boundary button.
+  plus().click()
+  assert.equal(minus().disabled, false)
+  assert.equal(plus().disabled, false)
+  assert.equal(read(), '11px')
+  assert.deepEqual(app.errors, [])
+})
+
+test('reset returns to defaults, writes them back and keeps the panel open', async (t) => {
+  const app = createApp({ storage: { [FONT_KEY]: '{"px":21,"family":"serif"}' } })
+  t.after(() => app.dom.window.close())
+  const sheet = await openFontPanel(app)
+  assert.equal(sheet.querySelector('.fs-px').textContent, '21px')
 
   sheet.querySelector('.fs-reset').click()
-  assert.equal(cssVar(app, '--font-scale'), '1')
+  assert.equal(cssVar(app, '--font-scale'), String(14 / 15))
   assert.equal(cssVar(app, '--font-family'), 'var(--font-sans)')
-  assert.deepEqual(tabStops(sheet, '.fs-opt'), ['1'])
   assert.deepEqual(tabStops(sheet, '.fs-chip'), ['sans'])
-  assert.equal(app.window.localStorage.getItem(FONT_KEY), '{"scale":1,"family":"sans"}')
+  assert.equal(app.window.localStorage.getItem(FONT_KEY), '{"px":14,"family":"sans"}')
   assert.equal(app.document.querySelector('.sheet'), sheet)
-  assert.equal(sheet.querySelector('.fs-opt.on').getAttribute('data-scale'), '1')
-  assert.equal(sheet.querySelectorAll('.fs-opt[aria-checked="true"]').length, 1)
+  assert.equal(sheet.querySelector('.fs-px').textContent, '14px')
   assert.equal(sheet.querySelector('.fs-chip.on').getAttribute('data-family'), 'sans')
-  assert.equal(sheet.querySelector('.fs-meta b').textContent, '15.0px')
-  assert.equal(sheet.querySelector('.fs-status').textContent, 'Saved on this device · Default · 15.0px')
+  assert.equal(sheet.querySelector('.fs-meta b').textContent, '14px')
+  assert.equal(sheet.querySelector('.fs-status').textContent, 'Saved on this device · 14px')
   assert.deepEqual(app.errors, [])
 })
 
@@ -2158,49 +2211,26 @@ test('the base size falls back to 15px when --font-base cannot be read', async (
     const read = parseFloat(cssComputed(app, '--font-base'))
     assert.ok(Number.isNaN(read), `--font-base must not parse as a number here, got ${read}`)
     const sheet = await openFontPanel(app)
-    const px = [...sheet.querySelectorAll('.fs-opt')].map((node) => node.querySelector('.fs-opt-px').textContent)
-    assert.deepEqual(px, ['13.1px', '15.0px', '16.9px', '18.8px', '20.6px'])
-    assert.equal(sheet.querySelector('.fs-meta b').textContent, '15.0px')
+    // 基准读不到时兜 15px：px 是绝对值，读数与换算都不受影响，也不漏 NaN。
+    assert.equal(sheet.querySelector('.fs-px').textContent, '14px')
+    assert.equal(cssVar(app, '--font-scale'), String(14 / 15))
+    assert.equal(sheet.querySelector('.fs-meta b').textContent, '14px')
     assert.ok(!/NaN/.test(sheet.textContent), `no NaN leaks into the panel: ${sheet.textContent}`)
     sheet.querySelector('.sheet-back').click()
     await waitFor(() => app.document.querySelector('.sheet .si-row'))
-    assert.equal(app.document.querySelector('.sheet .si-value').textContent, 'Default · 15.0px')
+    assert.equal(app.document.querySelector('.sheet .si-value').textContent, '14px')
     assert.deepEqual(app.errors, [])
   }
 })
 
-test('arrow keys step through both groups, select as they go and keep one Tab stop', async (t) => {
+test('arrow keys step through the family group and the whole panel keeps its Tab order', async (t) => {
   const app = createApp()
   t.after(() => app.dom.window.close())
   const sheet = await openFontPanel(app)
-  const opt = (scale) => sheet.querySelector(`.fs-opt[data-scale="${scale}"]`)
   const chip = (family) => sheet.querySelector(`.fs-chip[data-family="${family}"]`)
 
-  // ArrowDown from the checked size picks the next one and takes focus along.
-  opt('1').focus()
-  key(app, opt('1'), 'ArrowDown')
-  assert.equal(app.document.activeElement, opt('1.125'), 'focus follows the selection')
-  assert.equal(opt('1.125').getAttribute('aria-checked'), 'true')
-  assert.equal(opt('1').getAttribute('aria-checked'), 'false')
-  assert.equal(cssVar(app, '--font-scale'), '1.125')
-  assert.deepEqual(tabStops(sheet, '.fs-opt'), ['1.125'])
-
-  // ArrowUp / ArrowRight behave the same way; both ends wrap around.
-  key(app, opt('1.125'), 'ArrowUp')
-  assert.equal(cssVar(app, '--font-scale'), '1')
-  key(app, opt('1'), 'ArrowUp')
-  assert.equal(cssVar(app, '--font-scale'), '0.875')
-  key(app, opt('0.875'), 'ArrowUp')
-  assert.equal(cssVar(app, '--font-scale'), '1.375', 'up from the first wraps to the last')
-  key(app, opt('1.375'), 'ArrowDown')
-  assert.equal(cssVar(app, '--font-scale'), '0.875', 'down from the last wraps to the first')
-  key(app, opt('0.875'), 'ArrowRight')
-  assert.equal(cssVar(app, '--font-scale'), '1')
-
-  // Any other key is left alone.
-  key(app, opt('1'), 'a')
-  assert.equal(cssVar(app, '--font-scale'), '1')
-  assert.equal(app.document.activeElement, opt('1'))
+  // The stepper buttons take taps only (no arrow-key semantics, same as the
+  // official desktop); arrow keys below cover the family group alone.
 
   // Family group: ArrowRight picks the next family, ArrowLeft the previous one, both wrap.
   chip('sans').focus()
@@ -2219,13 +2249,13 @@ test('arrow keys step through both groups, select as they go and keep one Tab st
   assert.equal(cssVar(app, '--font-family'), 'var(--font-mono)')
 
   // A keyboard pick is a real save, exactly like tapping.
-  assert.equal(sheet.querySelector('.fs-status').textContent, 'Saved on this device · Default · 15.0px · Monospace')
-  assert.equal(app.window.localStorage.getItem(FONT_KEY), '{"scale":1,"family":"mono"}')
+  assert.equal(sheet.querySelector('.fs-status').textContent, 'Saved on this device · 14px · Monospace')
+  assert.equal(app.window.localStorage.getItem(FONT_KEY), '{"px":14,"family":"mono"}')
   assert.equal(app.document.querySelector('.sheet'), sheet, 'panel stays open')
   // Tab order across the whole panel: close, back, one stop per group, reset.
   assert.deepEqual(
     [...sheet.querySelectorAll('button')].filter((node) => node.tabIndex === 0).map((node) => node.classList[0]),
-    ['sheet-close', 'sheet-back', 'fs-opt', 'effort-chip', 'fs-reset'],
+    ['sheet-close', 'sheet-back', 'fs-step-btn', 'fs-step-btn', 'effort-chip', 'fs-reset'],
   )
   assert.deepEqual(app.errors, [])
 })
@@ -2240,7 +2270,7 @@ test('Escape steps back from the font page before it closes the panel', async (t
   escape()
   await waitFor(() => app.document.querySelector('.sheet .si-row'))
   assert.equal(app.document.querySelector('.sheet'), sheet, 'same shell — still open')
-  assert.equal(sheet.querySelectorAll('.fs-opt').length, 0)
+  assert.equal(sheet.querySelectorAll('.fs-step-btn').length, 0)
   assert.equal(sheet.getAttribute('aria-label'), 'Settings')
   assert.equal(app.document.getElementById('app').inert, true)
 
@@ -2263,20 +2293,18 @@ test('the base text size lives in the stylesheet alone; readouts and rendering f
   await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
   app.document.querySelector('.hd button[aria-label="Settings"]').click()
   await waitFor(() => app.document.querySelector('.sheet .si-row'))
-  assert.equal(app.document.querySelector('.sheet .si-value').textContent, 'Default · 16.0px')
+  assert.equal(app.document.querySelector('.sheet .si-value').textContent, '14px')
   app.document.querySelector('.sheet .si-row').click()
-  await waitFor(() => app.document.querySelectorAll('.sheet .fs-opt').length === 5)
+  await waitFor(() => app.document.querySelectorAll('.sheet .fs-step-btn').length === 2)
   const sheet = app.document.querySelector('.sheet')
-  assert.deepEqual(
-    [...sheet.querySelectorAll('.fs-opt-px')].map((node) => node.textContent),
-    ['14.0px', '16.0px', '18.0px', '20.0px', '22.0px'],
-  )
-  assert.equal(sheet.querySelector('.fs-meta b').textContent, '16.0px')
-  assert.equal(app.window.getComputedStyle(app.document.body).fontSize, '16px', 'body text is sized from the same value')
+  // px 是绝对值：--font-base 只影响换算倍率，读数与正文实际大小都是 14px。
+  assert.equal(sheet.querySelector('.fs-px').textContent, '14px')
+  assert.equal(sheet.querySelector('.fs-meta b').textContent, '14px')
+  assert.equal(app.window.getComputedStyle(app.document.body).fontSize, '14px', 'body text is sized from the same value')
 
-  sheet.querySelector('.fs-opt[data-scale="1.125"]').click()
-  assert.equal(sheet.querySelector('.fs-status').textContent, 'Saved on this device · Large · 18.0px')
-  assert.equal(app.window.getComputedStyle(app.document.body).fontSize, '18px')
+  sheet.querySelector('.fs-step-btn[data-step="1"]').click()
+  assert.equal(sheet.querySelector('.fs-status').textContent, 'Saved on this device · 15px')
+  assert.equal(app.window.getComputedStyle(app.document.body).fontSize, '15px')
   assert.deepEqual(app.errors, [])
 })
 

@@ -3360,6 +3360,10 @@ test('a failed effort pick toasts the effort message and stays in the sheet', as
   })
   await waitFor(() => app.document.querySelector('.hd .hd-model') && app.document.querySelector('.hd .hd-model').textContent === 'm1')
   app.document.querySelector('.hd .hd-model').click()
+  // 两页式：列表页点当前模型（m1）进推理等级页。
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  assert.equal(app.document.querySelectorAll('.effort-chip').length, 0, 'the list page no longer carries the effort row')
+  app.document.querySelector('.sheet .sheet-item').click()
   await waitFor(() => app.document.querySelectorAll('.effort-chip').length === 2)
   const toasts = watchToasts(app)
 
@@ -3368,6 +3372,123 @@ test('a failed effort pick toasts the effort message and stays in the sheet', as
   assert.equal(toasts[0], 'Failed to set reasoning effort', 'the effort failure says so, not “model list unavailable”')
   assert.ok(app.document.querySelector('.sheet'), 'the sheet stays open so another effort can be picked')
   assert.deepEqual(app.errors.filter((e) => !String(e).includes('[selectModel effort]')), [])
+})
+
+test('picking a model opens its effort page in place of the list and picking an effort closes the sheet', async (t) => {
+  const calls = []
+  const app = createApp({ rpc: {
+    'session/modelCatalog': () => ({ groups: [{ id: 'prov1', name: 'Provider One', models: [
+      { id: 'm1', name: 'Model One', model: 'm1', reasoning: { defaultEffort: 'low', efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] } },
+      { id: 'm2', name: 'Model Two', model: 'm2', reasoning: { defaultEffort: 'fast', efforts: [{ id: 'fast', name: 'Fast' }, { id: 'deep', name: 'Deep' }] } },
+    ] }] }),
+    'session/selectModel': (body) => {
+      calls.push(body.payload.args.request)
+      return { selected: { provider: 'prov1', model: 'm2' } }
+    },
+  } })
+  t.after(() => app.dom.window.close())
+  await openChat(app)
+  app.ws.emit('sf-s1', {
+    type: 'snapshot', header: { running: false }, cursor: 10, hasMore: false,
+    projections: { values: { modelSelection: { next: { provider: 'prov1', model: 'm1', reasoningEffort: 'low' } } } },
+    records: [],
+  })
+  await waitFor(() => app.document.querySelector('.hd .hd-model') && app.document.querySelector('.hd .hd-model').textContent === 'm1 · Low')
+  app.document.querySelector('.hd .hd-model').click()
+  await waitFor(() => app.document.querySelectorAll('.sheet .sheet-item').length === 2)
+  assert.equal(app.document.querySelectorAll('.effort-chip').length, 0, 'the list page carries no effort row')
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('Model Two')).click()
+  await waitFor(() => app.document.querySelectorAll('.effort-chip').length === 2)
+  assert.deepEqual(calls[0], { sessionId: 's1', provider: 'prov1', model: 'm2' }, 'the model switch lands first without an effort')
+  assert.equal(app.document.querySelectorAll('.sheet-item').length, 0, 'the model list gives way to the effort page')
+  assert.equal(app.document.querySelector('.sheet-nav-title').textContent, 'Effort')
+  assert.equal(app.document.querySelector('.sheet-back').textContent, '‹ Select model')
+  assert.equal(app.document.querySelector('.sheet-note').textContent, 'Provider One · Model Two')
+  assert.deepEqual([...app.document.querySelectorAll('.effort-chip')].map((c) => c.textContent), ['Fast', 'Deep'])
+  assert.equal(app.document.querySelector('.effort-chip.on').textContent, 'Fast', 'the adapter default is marked for the new model')
+  ;[...app.document.querySelectorAll('.effort-chip')].find((c) => c.textContent === 'Deep').click()
+  await waitFor(() => !app.document.querySelector('.sheet'))
+  assert.deepEqual(calls[1], { sessionId: 's1', provider: 'prov1', model: 'm2', reasoningEffort: 'deep' })
+  assert.deepEqual(app.errors, [])
+})
+
+test('switching to a model without effort options closes the sheet once the switch lands', async (t) => {
+  const calls = []
+  const app = createApp({ rpc: {
+    'session/modelCatalog': () => ({ groups: [{ id: 'prov1', name: 'Provider One', models: [
+      { id: 'm1', name: 'Model One', model: 'm1', reasoning: { defaultEffort: 'low', efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] } },
+      { id: 'm2', name: 'Plain Model', model: 'm2' },
+    ] }] }),
+    'session/selectModel': (body) => {
+      calls.push(body.payload.args.request)
+      return { selected: { provider: 'prov1', model: 'm2' } }
+    },
+  } })
+  t.after(() => app.dom.window.close())
+  await openChat(app)
+  app.ws.emit('sf-s1', {
+    type: 'snapshot', header: { running: false }, cursor: 10, hasMore: false,
+    projections: { values: { modelSelection: { next: { provider: 'prov1', model: 'm1', reasoningEffort: 'low' } } } },
+    records: [],
+  })
+  await waitFor(() => app.document.querySelector('.hd .hd-model') && app.document.querySelector('.hd .hd-model').textContent === 'm1 · Low')
+  app.document.querySelector('.hd .hd-model').click()
+  await waitFor(() => app.document.querySelectorAll('.sheet .sheet-item').length === 2)
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('Plain Model')).click()
+  await waitFor(() => !app.document.querySelector('.sheet'))
+  assert.deepEqual(calls, [{ sessionId: 's1', provider: 'prov1', model: 'm2' }])
+  assert.equal(app.document.querySelector('.hd .hd-model').textContent, 'm2', 'the seat shows the new model')
+  // 当前模型本身没有等级选项：再点它照旧直接关面板。
+  app.document.querySelector('.hd .hd-model').click()
+  await waitFor(() => app.document.querySelector('.sheet-item.active'))
+  app.document.querySelector('.sheet-item.active').click()
+  await waitFor(() => !app.document.querySelector('.sheet'))
+  assert.equal(calls.length, 1, 'tapping the active model sends no request')
+  assert.deepEqual(app.errors, [])
+})
+
+test('the active model opens its effort page and back returns to the list at the same scroll position', async (t) => {
+  const app = createApp({ rpc: {
+    'session/modelCatalog': () => ({ groups: [{ id: 'prov1', name: 'Provider One', models: [
+      { id: 'm1', name: 'Model One', model: 'm1', reasoning: { defaultEffort: 'low', efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] } },
+      { id: 'm2', name: 'Model Two', model: 'm2' },
+    ] }] }),
+  } })
+  t.after(() => app.dom.window.close())
+  await openChat(app)
+  app.ws.emit('sf-s1', {
+    type: 'snapshot', header: { running: false }, cursor: 10, hasMore: false,
+    projections: { values: { modelSelection: { next: { provider: 'prov1', model: 'm1', reasoningEffort: 'high' } } } },
+    records: [],
+  })
+  await waitFor(() => app.document.querySelector('.hd .hd-model') && app.document.querySelector('.hd .hd-model').textContent === 'm1 · High')
+  app.document.querySelector('.hd .hd-model').click()
+  await waitFor(() => app.document.querySelectorAll('.sheet .sheet-item').length === 2)
+  const sheetContent = app.document.querySelector('.sheet-content')
+  let top = 0
+  Object.defineProperty(sheetContent, 'scrollTop', { configurable: true, get: () => top, set: (v) => { top = v } })
+  top = 140 // 列表滚到中途，点当前模型进等级页
+  app.document.querySelector('.sheet-item.active').click()
+  await waitFor(() => app.document.querySelectorAll('.effort-chip').length === 2)
+  assert.equal(app.document.querySelector('.sheet-nav-title').textContent, 'Effort')
+  assert.equal(app.document.querySelector('.sheet-note').textContent, 'Provider One · Model One')
+  assert.equal(app.document.querySelector('.effort-chip.on').textContent, 'High', 'the current effort is marked')
+  assert.equal(top, 0, 'the effort page opens at the top')
+  // Esc 先退回模型列表（面板不关），列表恢复进等级页前的滚动位置。
+  app.document.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await waitFor(() => app.document.querySelectorAll('.sheet .sheet-item').length === 2)
+  assert.equal(top, 140, 'back restores the list scroll position')
+  assert.equal(app.document.querySelectorAll('.effort-chip').length, 0)
+  assert.equal(app.document.querySelector('.sheet').getAttribute('aria-label'), 'Select model')
+  // 再进一次，这次点返回按钮，同样回到列表。
+  app.document.querySelector('.sheet-item.active').click()
+  await waitFor(() => app.document.querySelectorAll('.effort-chip').length === 2)
+  app.document.querySelector('.sheet-back').click()
+  await waitFor(() => app.document.querySelectorAll('.sheet .sheet-item').length === 2)
+  // 列表页再按 Esc 才关面板。
+  app.document.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await waitFor(() => !app.document.querySelector('.sheet'))
+  assert.deepEqual(app.errors, [])
 })
 
 test('a failed stop toasts instead of staying silent', async (t) => {
@@ -4406,10 +4527,15 @@ test('a late effort reply does not close a sheet the user opened meanwhile', asy
     return real(url, init)
   }
   app.document.querySelector('.hd .hd-model').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  app.document.querySelector('.sheet .sheet-item').click() // 当前模型 → 等级页
   await waitFor(() => app.document.querySelectorAll('.effort-chip').length === 2)
   ;[...app.document.querySelectorAll('.effort-chip')].find((c) => c.textContent === 'High').click()
   await sleep(40)
-  // 回包前 Esc 关掉模型面板、打开设置面板：rename 与 effort 同一身份守卫（#39-1）
+  // 回包前 Esc 关掉模型面板（等级页先回列表、再按一次关面板）、打开设置面板：
+  // rename 与 effort 同一身份守卫（#39-1）
+  app.document.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
   app.document.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   await waitFor(() => !app.document.querySelector('.sheet'))
   app.document.querySelector('.hd button[aria-label="More"]').click()

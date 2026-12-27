@@ -5033,9 +5033,14 @@
     }, T.modelPick)
   }
 
-  // 模型与推理等级在同一面板里完成：点模型后不关闭，重渲染出该模型的等级。
+  // 模型与推理等级分两页：列表页只选模型，选中后（或点当前模型）进第二页选
+  // 等级。等级区不再挂在长列表最末尾，模型再多也在首屏就能看到。
   function renderModelSheet(/** @type {any} */ sheet, /** @type {any} */ sessionId) {
-    var keepTop = sheet.scrollTop
+    // 从等级页返回时接着进页前的列表滚动位置；首次打开为 0。
+    var keepTop = typeof sheet.__modelTop === 'number' ? sheet.__modelTop : sheet.scrollTop
+    sheet.__modelTop = null
+    sheet.__sheetBack = null
+    retargetSheet(sheet, T.modelPick)
     sheet.textContent = ''
     sheet.appendChild(el('div', 'sheet-empty', T.modelLoading))
     loadModelCatalog().then(function (v) {
@@ -5045,7 +5050,6 @@
         var groups = (v && v.groups) || []
         var cur = currentModelSel()
         var any = false
-        var curReasoning = null
         for (var gi = 0; gi < groups.length; gi++) {
           var grp = groups[gi]
           var models = grp.models || []
@@ -5057,15 +5061,18 @@
               any = true
               var label = m.name || m.model || m.id
               var active = cur && cur.provider === g.id && cur.model === (m.model || m.id)
-              if (active && m.reasoning) curReasoning = m.reasoning
               var it = el('button', 'sheet-item' + (active ? ' active' : ''), asString(label))
               it.setAttribute('aria-pressed', active ? 'true' : 'false')
               it.addEventListener('click', function () {
-                if (active) { closeSheet(); return } // same model: nothing to change
-                // Model switch without effort: the host resolves the adapter
-                // default (official ModelSelect does the same). Stay in the
-                // sheet so the effort section for the new route can be picked
-                // in the same pass.
+                // 当前模型不发起切换：有推理等级就进等级页，没有就照旧关面板。
+                if (active) {
+                  if (modelEffortChoices(m)) openModelEffort(sheet, sessionId, g, m)
+                  else closeSheet()
+                  return
+                }
+                // 先切模型（不带等级，宿主落 adapter 默认）；成功后该模型有等级
+                // 就进等级页，没有就直接关面板收工。
+                var thenSheet = sheetEl
                 Rpc.rpc('session.selectModel', {
                   sessionId: sessionId,
                   provider: g.id,
@@ -5077,7 +5084,9 @@
                     chat.projections = chat.projections || {}
                     chat.projections.modelSelection = { next: r.selected, lastUsed: (chat.projections.modelSelection || {}).lastUsed || null }
                     paintModelSeat()
-                    renderModelSheet(sheet, sessionId)
+                    if (!sheet.isConnected) return
+                    if (modelEffortChoices(m)) openModelEffort(sheet, sessionId, g, m)
+                    else if (sheetEl === thenSheet) closeSheet()
                   }
                 }).catch(function (e) {
                   console.error('[selectModel]', e)
@@ -5096,62 +5105,91 @@
           sheet.appendChild(el('div', 'sheet-empty', T.modelEmpty))
           return
         }
-        // Reasoning effort section — only for the CURRENT model route
-        // (official ModelSelect: effort belongs to the exact model). A
-        // "Default" choice appears only when the adapter has no default.
-        if (cur && curReasoning) {
-          var curRoute = cur
-          sheet.appendChild(el('div', 'sheet-sec', asString(T.effort)))
-          var effRow = el('div', 'effort-row')
-          var effOpts = []
-          if (curReasoning.defaultEffort === undefined) {
-            effOpts.push({ key: 'default', effort: undefined, label: T.effortDefault })
-          }
-          for (var ei = 0; ei < curReasoning.efforts.length; ei++) {
-            effOpts.push({ key: curReasoning.efforts[ei].id, effort: curReasoning.efforts[ei].id, label: curReasoning.efforts[ei].name })
-          }
-          var effNow = cur.reasoningEffort !== undefined
-            ? cur.reasoningEffort
-            : curReasoning.defaultEffort
-          for (var oi = 0; oi < effOpts.length; oi++) {
-            (function (opt) {
-              var on = opt.effort === effNow
-              var chip = el('button', 'effort-chip' + (on ? ' on' : ''), asString(opt.label))
-              chip.setAttribute('aria-pressed', on ? 'true' : 'false')
-              chip.addEventListener('click', function () {
-                if (on) { closeSheet(); return } // already effective
-                // 结果确定后才关面板：失败时留在面板里，换一档可直接再试；
-                // 成功路径与旧行为一致（选完等级面板关闭）。
-                /** @type {any} */
-                var payload = { sessionId: sessionId, provider: curRoute.provider, model: curRoute.model }
-                if (opt.effort !== undefined) payload.reasoningEffort = opt.effort
-                // 与 rename 同一口径（#39-1）：回包期间面板可能已被关掉或换成了
-                // 另一个面板，只在还是发起时的面板上收尾。
-                var thenSheet = sheetEl
-                Rpc.rpc('session.selectModel', payload).then(function (r) {
-                  if (r && r.selected && chat && chat.id === sessionId) {
-                    chat.projections = chat.projections || {}
-                    chat.projections.modelSelection = { next: r.selected, lastUsed: (chat.projections.modelSelection || {}).lastUsed || null }
-                    paintModelSeat()
-                  }
-                  if (sheetEl === thenSheet) closeSheet()
-                }).catch(function (e) {
-                  console.error('[selectModel effort]', e)
-                  // 此前的 toast 是「模型列表不可用」，语义错位；超时已有统一提示。
-                  if (!Rpc.isRpcTimeout(e)) toast(T.effortFail)
-                })
-              })
-              effRow.appendChild(chip)
-            })(effOpts[oi])
-          }
-          sheet.appendChild(effRow)
-        }
         sheet.scrollTop = keepTop
       }).catch(function (e) {
         // 面板可能已经被关掉或换成别的面板：只认这一份内容节点还在不在。
         if (!sheet.isConnected) return
         renderModelError(sheet, sessionId, e)
       })
+  }
+
+  /** 该模型有没有可选的推理等级（adapter 无默认时「Default」也算一档）。 */
+  function modelEffortChoices(/** @type {any} */ m) {
+    if (!m || !m.reasoning) return false
+    var r = m.reasoning
+    return !!((r.efforts && r.efforts.length) || r.defaultEffort === undefined)
+  }
+
+  // 推理等级页（模型列表的二级页）：只放当前模型的等级，模型再多也在首屏。
+  // 返回（含 Esc）回模型列表并接着原来的滚动位置；点当前档直接关，选别的档
+  // 成功才关，失败留在原地可再点（与旧行为一致）。
+  function openModelEffort(/** @type {any} */ sheet, /** @type {any} */ sessionId, /** @type {any} */ group, /** @type {any} */ model) {
+    if (typeof sheet.__modelTop !== 'number') sheet.__modelTop = sheet.scrollTop
+    sheet.__sheetBack = function () { renderModelSheet(sheet, sessionId) }
+    retargetSheet(sheet, T.effort)
+    sheet.textContent = ''
+    sheet.scrollTop = 0
+
+    var nav = el('div', 'sheet-nav')
+    var back = el('button', 'sheet-back', '‹ ' + T.modelPick)
+    back.setAttribute('type', 'button')
+    back.setAttribute('aria-label', T.modelPick)
+    back.addEventListener('click', function () { renderModelSheet(sheet, sessionId) })
+    nav.appendChild(back)
+    nav.appendChild(el('div', 'sheet-nav-title', T.effort))
+    sheet.appendChild(nav)
+
+    var label = asString(model.name || model.model || model.id)
+    var provider = providerLabel(group)
+    sheet.appendChild(el('div', 'sheet-note', provider ? provider + ' · ' + label : label))
+
+    var cur = currentModelSel()
+    var selProvider = cur && cur.provider !== undefined ? cur.provider : group.id
+    var selModel = cur && cur.model ? cur.model : (model.model || model.id)
+    var efforts = model.reasoning.efforts || []
+    var effOpts = []
+    if (model.reasoning.defaultEffort === undefined) {
+      effOpts.push({ effort: undefined, label: T.effortDefault })
+    }
+    for (var ei = 0; ei < efforts.length; ei++) {
+      effOpts.push({ effort: efforts[ei].id, label: efforts[ei].name })
+    }
+    var effNow = cur && cur.reasoningEffort !== undefined
+      ? cur.reasoningEffort
+      : model.reasoning.defaultEffort
+    var effRow = el('div', 'effort-row')
+    for (var oi = 0; oi < effOpts.length; oi++) {
+      (function (opt) {
+        var on = opt.effort === effNow
+        var chip = el('button', 'effort-chip' + (on ? ' on' : ''), asString(opt.label))
+        chip.setAttribute('aria-pressed', on ? 'true' : 'false')
+        chip.addEventListener('click', function () {
+          if (on) { closeSheet(); return } // already effective
+          // 结果确定后才关面板：失败时留在面板里，换一档可直接再试；
+          // 成功路径与旧行为一致（选完等级面板关闭）。
+          /** @type {any} */
+          var payload = { sessionId: sessionId, provider: selProvider, model: selModel }
+          if (opt.effort !== undefined) payload.reasoningEffort = opt.effort
+          // 与 rename 同一口径（#39-1）：回包期间面板可能已被关掉或换成了
+          // 另一个面板，只在还是发起时的面板上收尾。
+          var thenSheet = sheetEl
+          Rpc.rpc('session.selectModel', payload).then(function (r) {
+            if (r && r.selected && chat && chat.id === sessionId) {
+              chat.projections = chat.projections || {}
+              chat.projections.modelSelection = { next: r.selected, lastUsed: (chat.projections.modelSelection || {}).lastUsed || null }
+              paintModelSeat()
+            }
+            if (sheetEl === thenSheet) closeSheet()
+          }).catch(function (e) {
+            console.error('[selectModel effort]', e)
+            // 此前的 toast 是「模型列表不可用」，语义错位；超时已有统一提示。
+            if (!Rpc.isRpcTimeout(e)) toast(T.effortFail)
+          })
+        })
+        effRow.appendChild(chip)
+      })(effOpts[oi])
+    }
+    sheet.appendChild(effRow)
   }
 
   // B3: model sheet failure gets a cause line and a retry action instead of

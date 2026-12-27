@@ -227,8 +227,18 @@ async function checkAttachmentSheet(page) {
   }
   await download.click()
   await page.waitForSelector('.sheet', { timeout: 5000 })
-  const files = await page.locator('.sheet .sheet-item').count()
-  const empties = await page.locator('.sheet-empty').count()
+  // 列表回包前是 loading 占位（.sheet-empty）：先等它不再是「加载中」，再在一次
+  // evaluate 里一起数——两次 locator 计数之间被回包换页会偶发 0 files / 0 empty。
+  await page.waitForFunction(() => {
+    const empty = document.querySelector('.sheet-empty')
+    return !empty || !/Loading|加载中/.test(empty.textContent || '')
+  }, null, { timeout: 15000 })
+  const counts = await page.evaluate(() => ({
+    files: document.querySelectorAll('.sheet .sheet-item').length,
+    empties: document.querySelectorAll('.sheet-empty').length,
+  }))
+  const files = counts.files
+  const empties = counts.empties
   check('download sheet', files > 0 || empties > 0, `${files} files / ${empties} empty`)
   if (DOWNLOAD && files > 0) {
     // 旧 toast 可能还在复用同一个节点：先清掉，避免读取上一次的文案。

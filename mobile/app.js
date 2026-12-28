@@ -242,6 +242,8 @@
       wsEmpty: '无会话',
       effort: '推理等级',
       effortDefault: 'Default',
+      tcArgs: '参数',
+      tcResult: '结果',
       save: '保存',
       cancel: '取消',
       // 设置面板「字号与字体」
@@ -426,6 +428,8 @@
       wsEmpty: 'no sessions',
       effort: 'Effort',
       effortDefault: 'Default',
+      tcArgs: 'Arguments',
+      tcResult: 'Result',
       save: 'Save',
       cancel: 'Cancel',
       fontSetting: 'Font & size',
@@ -3433,6 +3437,51 @@
     return c
   }
 
+  // 展开区「参数」：字符串字段直接显示原文（编辑的 old/new 文本不转义换行），
+  // 其余值按 JSON 缩进展开；解析不了的 arguments 原样显示。空对象返回 null。
+  function toolArgsBox(/** @type {string} */ argsStr) {
+    /** @type {any} */
+    var a = null
+    try { a = JSON.parse(argsStr) } catch (e) { a = null }
+    if (a && typeof a === 'object' && !Array.isArray(a)) {
+      var box = el('div', 'tc-args')
+      var keys = Object.keys(a)
+      for (var i = 0; i < keys.length; i++) {
+        var v = a[keys[i]]
+        if (v === undefined) continue
+        var kv = el('div', 'tc-kv')
+        kv.appendChild(el('span', 'tc-k', keys[i]))
+        var vp = el('pre', null)
+        vp.textContent = typeof v === 'string' ? v : JSON.stringify(v, null, 2)
+        kv.appendChild(vp)
+        box.appendChild(kv)
+      }
+      if (box.children.length) return box
+    }
+    var raw = (argsStr || '').trim()
+    if (raw && raw !== '{}') {
+      var pre = el('pre', null)
+      pre.textContent = raw
+      return pre
+    }
+    return null
+  }
+
+  // 工具事件可能分两笔到达（call 后有 result），也可能重放；参数区按 callId
+  // 覆盖重画，结果区另画，顺序固定为「参数 → 结果」。
+  function paintToolArgs(/** @type {any} */ card) {
+    if (card.argNodes) {
+      for (var i = 0; i < card.argNodes.length; i++) card.argNodes[i].remove()
+      card.argNodes = null
+    }
+    var box = toolArgsBox(card.args)
+    if (!box) return
+    var label = el('div', 'tc-label', T.tcArgs)
+    card.body.insertBefore(box, card.body.firstChild)
+    card.body.insertBefore(label, card.body.firstChild)
+    card.argNodes = [label, box]
+  }
+
   // Extract the parameter line an approval may show, mirroring the official
   // client's commandOf: terminal_send reads args.text, others read args.command;
   // plus one mobile-side extra — a path/file_path line for file-touching tools.
@@ -3456,9 +3505,15 @@
     var t = (text || '').trim()
     if (t.length > 4000) t = t.slice(0, 4000) + '\n…'
     if (t) {
+      if (card.resNodes) {
+        for (var i = 0; i < card.resNodes.length; i++) card.resNodes[i].remove()
+      }
+      var label = el('div', 'tc-label', T.tcResult)
       var pre = el('pre', 'tc-result')
       pre.textContent = t
+      card.body.appendChild(label)
       card.body.appendChild(pre)
+      card.resNodes = [label, pre]
     }
   }
 
@@ -3568,18 +3623,23 @@
         card.tool = asString(d.name)
         card.args = d.arguments || ''
         card.sum.textContent = argsSummary(d.name, card.args)
+        paintToolArgs(card)
         break
       }
       case 'tool/result': {
-        // Correlation lives on the inner ToolResultBlock (message.content[0]
-        // .toolCallId), NOT on the event data — verified against live history.
-        var blocks = d.message && d.message.content
+        // 0.3: the tool result message keeps toolCallId on the message itself and
+        // its text blocks directly in message.content; 0.2 nested them under
+        // content[0] (ToolResultBlock). Accept both shapes — reading only the old
+        // one left every card on 0.3 stuck at '…' with an empty expanded body.
+        var tmsg = d.message || {}
+        var blocks = tmsg.content
         var rb = blocks && blocks[0]
-        var bid = rb && rb.toolCallId
+        var nested = !!(rb && rb.toolCallId != null)
+        var bid = tmsg.toolCallId != null ? tmsg.toolCallId : (nested ? rb.toolCallId : null)
         if (bid == null) break
-        var isErr = !!d.error || !!rb.isError
+        var isErr = !!d.error || !!tmsg.isError || (nested && !!rb.isError)
         var rc = toolCard(bid)
-        paintToolResult(rc, textOfBlocks(rb.content), isErr)
+        paintToolResult(rc, textOfBlocks(nested ? rb.content : blocks), isErr)
         if (!chat.replaying) maybeScroll(chat.box)
         break
       }

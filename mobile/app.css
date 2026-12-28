@@ -774,6 +774,19 @@ details.reasoning[open] summary::before { content: '▾ '; }
   max-height: 240px;
   overflow-y: auto;
 }
+/* 展开区小节名（参数 / 结果）与参数键名；值沿用上面的 pre 样式。 */
+.tc-label {
+  margin: 8px 0 2px;
+  font-size: 12px;
+  color: var(--text3);
+}
+.tc-kv { margin-top: 6px; }
+.tc-k {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: calc(12px * var(--font-scale));
+  color: var(--text3);
+}
 
 /* load older */
 .older {

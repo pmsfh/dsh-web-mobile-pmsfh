@@ -329,7 +329,8 @@ test('chat snapshot folds messages, markdown and tool cards', async (t) => {
       {
         event: {
           seq: 5, type: 'tool/result', time: now,
-          data: { message: { content: [{ toolCallId: 'c1', content: [{ type: 'text', text: 'done' }] }] } },
+          // 0.3.0-rc.4 实测形状：toolCallId 在外层 message 上，文本块直接在 message.content。
+          data: { message: { role: 'tool', toolCallId: 'c1', isError: false, content: [{ type: 'text', text: 'done' }] } },
         },
       },
     ],
@@ -340,6 +341,16 @@ test('chat snapshot folds messages, markdown and tool cards', async (t) => {
   assert.ok(app.document.querySelector('.msg.assistant .md strong'))
   assert.equal(app.document.querySelector('.tcard .tc-sum').textContent, 'echo hi')
   assert.equal(app.document.querySelector('.tcard .tc-result').textContent, 'done')
+  assert.equal(app.document.querySelector('.tcard .tc-st').textContent, '✓')
+  // 展开后参数与结果都在：参数按字段名 + 原文显示，结果带小节名。
+  const head = app.document.querySelector('.tcard .tc-head')
+  head.click()
+  const body = app.document.querySelector('.tcard .tc-body')
+  assert.equal(body.hidden, false)
+  assert.deepEqual([...body.querySelectorAll('.tc-label')].map((n) => n.textContent), ['Arguments', 'Result'])
+  assert.equal(app.document.querySelector('.tcard .tc-k').textContent, 'text')
+  assert.ok(body.textContent.includes('echo hi'))
+  assert.ok(body.textContent.includes('done'))
 
   app.window.__dshwm.dispatch('session/event', {
     sessionId: 's1',
@@ -358,6 +369,42 @@ test('chat snapshot folds messages, markdown and tool cards', async (t) => {
   })
   await waitFor(() => app.document.querySelectorAll('.msg.assistant.live').length === 0)
   assert.ok(app.document.querySelectorAll('.msg.assistant .md strong').length >= 2)
+  assert.deepEqual(app.errors, [])
+})
+
+test('a legacy nested tool result block still fills the card', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  const now = Date.now()
+  emitSnapshot(app, [
+    { event: { seq: 1, type: 'tool/call', time: now, data: { callId: 'c1', name: 'read_file', arguments: JSON.stringify({ file_path: '/a/b.md', flags: { lines: 3 } }) } } },
+    { event: { seq: 2, type: 'tool/result', time: now, data: { message: { content: [{ toolCallId: 'c1', content: [{ type: 'text', text: 'old style' }] }] } } } },
+  ])
+  await waitFor(() => app.document.querySelector('.tcard'))
+  assert.equal(app.document.querySelector('.tcard .tc-result').textContent, 'old style')
+  assert.equal(app.document.querySelector('.tcard .tc-st').textContent, '✓')
+  // 非字符串参数按 JSON 缩进展开
+  assert.ok(app.document.querySelector('.tcard .tc-args').textContent.includes('"lines": 3'))
+  assert.equal(app.document.querySelector('.tcard .tc-k').textContent, 'file_path')
+  assert.deepEqual(app.errors, [])
+})
+
+test('a live tool result fills a pending card and a failed one is marked', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  emitSnapshot(app, [])
+  app.window.__dshwm.dispatch('session/event', { sessionId: 's1', event: { seq: 11, type: 'tool/call', time: Date.now(), data: { callId: 'c2', name: 'bash', arguments: JSON.stringify({ command: 'rm nope' }) } } })
+  await waitFor(() => app.document.querySelector('.tcard'))
+  assert.equal(app.document.querySelector('.tcard .tc-st').textContent, '…')
+  assert.equal(app.document.querySelector('.tcard .tc-k').textContent, 'command')
+  app.window.__dshwm.dispatch('session/event', { sessionId: 's1', event: { seq: 12, type: 'tool/result', time: Date.now(), data: { message: { toolCallId: 'c2', isError: true, content: [{ type: 'text', text: 'No such file' }] } } } })
+  await waitFor(() => app.document.querySelector('.tcard .tc-st').textContent === '✗')
+  assert.ok(app.document.querySelector('.tcard.bad'))
+  assert.equal(app.document.querySelector('.tcard .tc-result').textContent, 'No such file')
   assert.deepEqual(app.errors, [])
 })
 

@@ -214,17 +214,17 @@ html, body {
   flex: none;
   padding: 3px 8px;
   border-radius: 999px;
-  background: rgba(217, 119, 6, 0.12);
-  color: #92400e;
+  background: rgba(217, 119, 6, 0.08);
+  color: #b45309;
   font-size: 12px;
   font-weight: 600;
   line-height: 1.4;
 }
 .conn[hidden] { display: none; }
-.conn.bad { background: rgba(220, 38, 38, 0.1); color: #b91c1c; }
+.conn.bad { background: rgba(220, 38, 38, 0.1); color: #d02626; }
 @media (prefers-color-scheme: dark) {
   .conn { background: rgba(251, 191, 36, 0.15); color: #fbbf24; }
-  .conn.bad { background: rgba(248, 113, 113, 0.15); color: #fca5a5; }
+  .conn.bad { background: rgba(248, 113, 113, 0.15); color: #f87171; }
 }
 
 /* ── session list ───────────────────────────────────────────── */

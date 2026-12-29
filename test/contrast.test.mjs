@@ -87,6 +87,26 @@ test('the unread dot stays bound to --unread', () => {
   assert.equal(declOf(css, '.srow .dot.unread', 'background'), 'var(--unread)')
 })
 
+// 顶栏连接提示的两个文字胶囊：橙（正在重连）与红（连接断开）都要压在各自的
+// 浅色底上仍 ≥4.5:1；颜色再调浅也得过这关。
+test('connection status pills keep 4.5:1 in both themes', () => {
+  const lightSurface = parseColor(tokensOf(rootBlock)['--surface'])
+  const darkSurface = parseColor(tokensOf(darkBlock)['--surface'])
+  const darkConnBlock = css.match(/@media \(prefers-color-scheme: dark\) \{\s*\.conn \{[\s\S]*?\n\}/)[0]
+  const cases = [
+    ['light wait', css, '.conn', lightSurface],
+    ['light bad', css, '.conn.bad', lightSurface],
+    ['dark wait', darkConnBlock, '.conn', darkSurface],
+    ['dark bad', darkConnBlock, '.conn.bad', darkSurface],
+  ]
+  for (const [label, block, selector, surface] of cases) {
+    const fg = parseColor(declOf(block, selector, 'color')).rgb
+    const bg = over(parseColor(declOf(block, selector, 'background')), surface)
+    const ratio = contrast(fg, bg)
+    assert.ok(ratio >= 4.5, `${label} connection pill is ${ratio.toFixed(2)}:1`)
+  }
+})
+
 // 令牌配对守不住选择器：选中态胶囊与待应答胶囊的 color 若改回
 // var(--accent)，令牌值不动、上面的配对仍绿。这里把选择器钉在令牌上。
 test('accent-tinted chips, the selected row and the pending badge stay bound to --accent-text', () => {

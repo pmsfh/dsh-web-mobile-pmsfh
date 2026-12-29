@@ -151,6 +151,9 @@ function installStubHost(config) {
           value: { items: config.workspaces, archivedSessionIds: [] },
         }), 0)
       }
+      if (frame.endpoint === 'sessionStatus/follow') {
+        setTimeout(() => this.emit(frame.streamId, { type: 'baseline', items: config.reading || [] }), 0)
+      }
       if (frame.endpoint === 'session/follow') {
         const address = frame.payload && frame.payload.args && frame.payload.args.request && frame.payload.args.request.address
         const id = address && address.sessionId
@@ -267,6 +270,11 @@ async function runCase(browser, base, { label, viewport, scheme, empty = false }
     await page.waitForSelector(empty ? '.empty' : '.srow', { timeout: 5000 })
     check(`${label} 首屏`, true, empty ? '空态' : '会话列表')
     check(`${label} 首屏无横向溢出`, (await overflow(page)) <= 1)
+    const headConn = await page.evaluate(() => {
+      const node = document.querySelector('.conn')
+      return node ? { hidden: node.hidden, text: node.textContent } : null
+    })
+    check(`${label} 连接正常时顶栏无提示`, !!headConn && headConn.hidden && headConn.text === '', JSON.stringify(headConn))
     // #41-3：列表页的 landmark（banner/search/main）。
     if (!empty) {
       const lm = await page.evaluate(() => ({

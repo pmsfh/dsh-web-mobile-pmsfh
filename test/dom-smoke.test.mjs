@@ -183,9 +183,11 @@ function createApp(opts = {}) {
 
   const ws = WS.instances[0]
   assert.ok(ws, 'app should open one mux socket')
-  ws.open()
-  ws.emit('ev', { type: 'ready', clientId: 'client-1' })
-  ws.emit('ws', { type: 'baseline', value: { items: opts.workspaces || WORKSPACES, archivedSessionIds: ARCHIVED } })
+  if (!opts.manualOpen) {
+    ws.open()
+    ws.emit('ev', { type: 'ready', clientId: 'client-1' })
+    ws.emit('ws', { type: 'baseline', value: { items: opts.workspaces || WORKSPACES, archivedSessionIds: ARCHIVED } })
+  }
 
   return { dom, window, document: window.document, ws, calls, errors, tick: (ms) => { if (opts.mockNow) context.__now += ms } }
 }
@@ -243,7 +245,8 @@ test('list groups by workspace and hides archived, blank and subagent sessions',
 
   const titles = [...app.document.querySelectorAll('.srow .t')].map((node) => node.textContent)
   assert.deepEqual(titles, ['Alpha', 'Beta', 'Loose'])
-  assert.equal(app.document.querySelectorAll('.srow .dot.run').length, 1)
+  assert.equal(app.document.querySelectorAll('.srow .dot.run').length, 0, 'running sessions no longer show a breathing dot')
+  assert.equal(app.document.querySelectorAll('.srow .dot.unread').length, 0)
 
   const groups = [...app.document.querySelectorAll('.ws-group')].map((node) => ({
     name: node.querySelector('.ws-name').textContent,
@@ -4115,19 +4118,21 @@ test('a dropped mux socket reconnects with backoff and reopens every stream', as
   const sockets = () => app.window.WebSocket.instances
   const conn = () => app.document.querySelector('.conn')
   assert.equal(sockets().length, 1)
-  assert.match(conn().className, /\bon\b/)
+  assert.equal(conn().hidden, true, 'connected shows no indicator')
+  assert.equal(conn().textContent, '')
   await openChat(app)
   const old = sockets()[0]
   const sentBefore = old.sent.length
   old.close()
   assert.match(conn().className, /\bwait\b/)
-  assert.equal(conn().textContent, 'Connecting')
+  assert.equal(conn().hidden, false, 'a dropped connection shows the text pill')
+  assert.equal(conn().textContent, 'Reconnecting')
   await waitFor(() => sockets().length === 2)
   const fresh = sockets()[1]
   assert.equal(fresh.sent.length, 0, 'nothing is sent before onopen')
   fresh.open()
-  assert.match(conn().className, /\bon\b/)
-  assert.deepEqual(fresh.sent.filter((f) => f.type === 'open').map((f) => f.endpoint).sort(), ['$events', 'session/follow', 'workspace/follow'])
+  assert.equal(conn().hidden, true, 'the pill clears once connected again')
+  assert.deepEqual(fresh.sent.filter((f) => f.type === 'open').map((f) => f.endpoint).sort(), ['$events', 'session/follow', 'sessionStatus/follow', 'workspace/follow'])
   assert.equal(old.sent.length, sentBefore, 'the superseded socket sends nothing')
   // 快照重基线落在新 socket 上
   fresh.emit('sf-s1', { type: 'snapshot', header: { running: false }, cursor: 10, hasMore: false, projections: { values: {} }, records: [] })
@@ -4158,7 +4163,7 @@ test('coming back online reconnects at once and resets the backoff', async (t) =
   assert.equal(sockets().length, n + 1, 'the scheduled retry is cancelled, no extra socket')
   const fresh = sockets()[n]
   fresh.open()
-  assert.match(conn().className, /\bon\b/)
+  assert.equal(conn().hidden, true, 'online reconnect hides the pill once connected')
   // 800 → 1280 是连续失败的递增；online 清零后首次退避回到 800
   fresh.close()
   await waitFor(() => sockets().length === n + 2)
@@ -4205,6 +4210,7 @@ test('two failed reconnects ten seconds after the drop turn the light red', asyn
   sockets()[1].close() // 第二次失败：次数够了，但断开还不满 10 秒
   await sleep(40)
   assert.match(conn().className, /\bwait\b/, 'still connecting inside the ten-second window')
+  assert.equal(conn().textContent, 'Reconnecting')
   app.tick(10001)
   sockets()[2].close()
   await waitFor(() => /\bbad\b/.test(conn().className))
@@ -5841,5 +5847,122 @@ test('a failed turn renders its error message in the chat log', async (t) => {
   })
   await waitFor(() => notes().length === 3)
   assert.equal(notes()[2].textContent, 'Request failed: This model is temporarily unavailable.')
+  assert.deepEqual(app.errors, [])
+})
+
+// ── 会话阅读状态：行首绿灯（运行结束未看）─────────────────────
+// 宿主 sessionStatus/follow 的记录是唯一真值：completedTurn > readTurn 或
+// manualUnread 为真即未读；进入会话发 sessionStatus/mark 标读，灯灭。
+
+test('reading state lights the row dot until the session is opened, then host read clears it', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  app.ws.emit('rd', {
+    type: 'baseline',
+    items: [
+      { sessionId: 's1', completedTurn: 2, failed: false, readTurn: 1, manualUnread: false },
+      { sessionId: 's6', completedTurn: 0, failed: false, readTurn: 0, manualUnread: true },
+      { sessionId: 's2', completedTurn: 3, failed: false, readTurn: 3, manualUnread: false },
+    ],
+  })
+  await waitFor(() => app.document.querySelectorAll('.srow .dot.unread').length === 2)
+  const rowOf = (title) => [...app.document.querySelectorAll('.srow')].find((r) => r.querySelector('.t').textContent === title)
+  assert.ok(rowOf('Alpha').querySelector('.dot.unread'), 'a completion past the read turn lights green')
+  assert.ok(rowOf('Loose').querySelector('.dot.unread'), 'a manual unread mark lights green')
+  assert.equal(rowOf('Beta').querySelector('.dot.unread'), null)
+  assert.equal(app.document.querySelectorAll('.srow .dot.run').length, 0)
+
+  await openChat(app, 's1')
+  await waitFor(() => app.calls.some((c) => c.path.endsWith('/api/sessionStatus/mark')))
+  const marks = app.calls.filter((c) => c.path.endsWith('/api/sessionStatus/mark'))
+  assert.equal(marks.length, 1)
+  assert.deepEqual(marks[0].body.payload.args, { sessionId: 's1', action: { type: 'read', throughTurn: 2 } })
+
+  // 宿主确认已读位置推进；回到列表只剩 Loose 还亮着。
+  app.ws.emit('rd', { type: 'changed', state: { sessionId: 's1', completedTurn: 2, failed: false, readTurn: 2, manualUnread: false } })
+  app.window.history.replaceState(null, '', '#/')
+  app.window.dispatchEvent(new app.window.Event('hashchange'))
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  assert.equal(app.document.querySelectorAll('.srow .dot.unread').length, 1)
+  assert.ok(rowOf('Loose').querySelector('.dot.unread'))
+  assert.deepEqual(app.errors, [])
+})
+
+test('a session opened before the reading baseline sends its read mark once the baseline arrives', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app, 's2')
+  assert.equal(app.calls.some((c) => c.path.endsWith('/api/sessionStatus/mark')), false)
+  app.ws.emit('rd', {
+    type: 'baseline',
+    items: [{ sessionId: 's2', completedTurn: 4, failed: false, readTurn: 0, manualUnread: false }],
+  })
+  await waitFor(() => app.calls.some((c) => c.path.endsWith('/api/sessionStatus/mark')))
+  const mark = app.calls.find((c) => c.path.endsWith('/api/sessionStatus/mark'))
+  assert.deepEqual(mark.body.payload.args, { sessionId: 's2', action: { type: 'read', throughTurn: 4 } })
+  assert.deepEqual(app.errors, [])
+})
+
+test('a completion arriving while its session is open is marked read at once', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  app.ws.emit('rd', { type: 'baseline', items: [] })
+  await openChat(app, 's1')
+  assert.equal(app.calls.some((c) => c.path.endsWith('/api/sessionStatus/mark')), false, 'nothing to ack before the completion arrives')
+  app.ws.emit('rd', {
+    type: 'changed',
+    state: { sessionId: 's1', completedTurn: 5, failed: true, readTurn: 0, manualUnread: false },
+  })
+  await waitFor(() => app.calls.some((c) => c.path.endsWith('/api/sessionStatus/mark')))
+  const marks = () => app.calls.filter((c) => c.path.endsWith('/api/sessionStatus/mark'))
+  assert.equal(marks().length, 1)
+  assert.deepEqual(marks()[0].body.payload.args, { sessionId: 's1', action: { type: 'read', throughTurn: 5 } })
+  app.ws.emit('rd', {
+    type: 'changed',
+    state: { sessionId: 's1', completedTurn: 5, failed: true, readTurn: 5, manualUnread: false },
+  })
+  await sleep(20)
+  assert.equal(marks().length, 1, 'the host ack does not loop another mark')
+  assert.deepEqual(app.errors, [])
+})
+
+test('a host without the reading stream falls back to page-local completion tracking', async (t) => {
+  // 其它用例会把共享 SESSIONS 里 s1.running 改成 false；这里要一条初始在跑的。
+  const sessions = SESSIONS.map((s) => (s.sessionId === 's1' ? { ...s, running: true } : s))
+  const app = createApp({ sessions })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  // 0.2.2 没有 sessionStatus/follow：网关回 error 帧，页面退回本地记忆。
+  app.ws.onmessage({ data: JSON.stringify({ type: 'error', streamId: 'rd', error: { message: 'unknown endpoint' } }) })
+  assert.equal(app.document.querySelectorAll('.srow .dot.unread').length, 0)
+  // 状态事件说 s1 跑完了，而人还在列表页 → 本地记未读亮灯。
+  app.ws.emit('ev', { type: 'emit', event: 'api-session/status', args: ['s1', false] })
+  await waitFor(() => app.document.querySelectorAll('.srow .dot.unread').length === 1)
+  assert.ok([...app.document.querySelectorAll('.srow')].find((r) => r.querySelector('.t').textContent === 'Alpha').querySelector('.dot.unread'))
+
+  await openChat(app, 's1')
+  app.window.history.replaceState(null, '', '#/')
+  app.window.dispatchEvent(new app.window.Event('hashchange'))
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  assert.equal(app.document.querySelectorAll('.srow .dot.unread').length, 0, 'opening the session clears the local marker')
+  assert.equal(app.calls.some((c) => c.path.endsWith('/api/sessionStatus/mark')), false, 'no host mark on the fallback path')
+  assert.deepEqual(app.errors, [])
+})
+
+// ── 顶栏连接提示：正常不显示，只留文字胶囊 ─────────────────────
+test('the header stays quiet on first load and only says Connecting after the first failure', async (t) => {
+  const app = createApp({ manualOpen: true, reconnectMs: 15 })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelector('.conn'))
+  const conn = () => app.document.querySelector('.conn')
+  assert.equal(conn().hidden, true, 'the initial connecting state shows nothing')
+  assert.equal(conn().textContent, '')
+  app.ws.close()
+  await waitFor(() => conn().hidden === false)
+  assert.match(conn().className, /\bwait\b/)
+  assert.equal(conn().textContent, 'Connecting', 'never connected yet, so it is Connecting rather than Reconnecting')
   assert.deepEqual(app.errors, [])
 })

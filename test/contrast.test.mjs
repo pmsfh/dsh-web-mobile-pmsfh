@@ -74,6 +74,19 @@ for (const [mode, block] of [['light', rootBlock], ['dark', darkBlock]]) {
   })
 }
 
+// 行首未读绿灯：令牌跌回太浅的颜色会和白底糊成一片，按非文本 3:1 守门；
+// 选择器也钉在 --unread 上，避免令牌对了、圆点却改回别的颜色。
+for (const [mode, block] of [['light', rootBlock], ['dark', darkBlock]]) {
+  test(`${mode} unread dot keeps 3:1 against the surface`, () => {
+    const tk = tokensOf(block)
+    const ratio = contrast(parseColor(tk['--unread']).rgb, parseColor(tk['--surface']).rgb)
+    assert.ok(ratio >= 3, `${mode} --unread on --surface is ${ratio.toFixed(2)}:1`)
+  })
+}
+test('the unread dot stays bound to --unread', () => {
+  assert.equal(declOf(css, '.srow .dot.unread', 'background'), 'var(--unread)')
+})
+
 // 令牌配对守不住选择器：选中态胶囊与待应答胶囊的 color 若改回
 // var(--accent)，令牌值不动、上面的配对仍绿。这里把选择器钉在令牌上。
 test('accent-tinted chips, the selected row and the pending badge stay bound to --accent-text', () => {

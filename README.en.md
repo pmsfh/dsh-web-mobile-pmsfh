@@ -39,7 +39,8 @@ official code.
   risk tone and requires a risk confirmation, and a disabled create button
   states why); with no workspace only the workspace path is offered; opening a
   link to an archived or missing session states why and offers a button back
-  to the session list
+  to the session list; after a run ends, a session you have not opened shows
+  a steady green dot that clears once you open it
 - **Conversations**: streaming output, collapsible reasoning, a notice when
   context is compacted; markdown and code block rendering with one-tap copy
   for code blocks, stop while generating, paginated history as you scroll up,
@@ -71,8 +72,8 @@ official code.
   bounded, focus returns to where it was on close, bottom sheets carry a top
   grabber that can be dragged down to dismiss, with an explicit close button
   alongside, and dialogs are named after their
-  panel titles; the header connection indicator becomes a text pill while
-  connecting or disconnected; "Open desktop
+  panel titles; the header shows no connection indicator while connected and
+  a text pill only while reconnecting or disconnected; "Open desktop
   version" at the bottom of the list applies to this browsing session only,
   and a floating "📱" button appears in the corner after switching to return to
   the mobile page; "Font & size" in the settings sheet offers a 10–22px text
@@ -155,6 +156,12 @@ At install time the DSH version is checked against `engines.dsh` in
 `package.json` (`>=0.2.2-rc.1 <0.4.0-0`), prereleases included; each DSH
 release carries its own Node.js requirement in DSH's own manifest.
 
+The row green dot for unread completions relies on DSH's
+`sessionStatus/follow` and `sessionStatus/mark` (available from 0.2.3). DSH
+0.2.2 lacks that endpoint, so the page falls back to local tracking that only
+covers completions seen while the page stays open; it does not survive a
+reload or a closed page.
+
 ## Tech Stack
 
 Node.js 24+ · DeepSeek Harness `0.2.2` ~ `0.3` · Cordis plugin · vanilla
@@ -228,8 +235,8 @@ DSH log.
 ## DSH API Dependencies
 
 The mobile page calls these internal DSH endpoints directly
-(`session/follow`, `workspace/follow`, and `$events` ride the mux connection;
-the rest are unary RPC):
+(`session/follow`, `workspace/follow`, `sessionStatus/follow`, and `$events`
+ride the mux connection; the rest are unary RPC):
 
 | Endpoint | Purpose |
 | --- | --- |
@@ -238,6 +245,7 @@ the rest are unary RPC):
 | `session/page` / `session/follow` | Paginated history and the live journal stream |
 | `workspace/create` / `workspace/rename` / `workspace/delete` | Workspace management |
 | `workspace/archiveSession` / `workspace/follow` | Archive sessions; workspace baseline stream |
+| `sessionStatus/follow` / `sessionStatus/mark` | Session reading state stream and read marks (source of the row green dot) |
 | `directoryPicker/list` / `directoryPicker/createDirectory` | New-workspace directory browser |
 | `commands/list` | Per-session command catalog (data source for the slash popup and send routing) |
 | `commands/execute` | Command execution: send routing for leading-slash lines and permission preset setup |

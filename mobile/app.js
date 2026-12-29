@@ -36,6 +36,7 @@
   /** @typedef {import('../types.d.ts').SessionSnapshotFrame} SessionSnapshotFrame */
   /** @typedef {import('../types.d.ts').FollowHeader} FollowHeader */
   /** @typedef {import('../types.d.ts').WorkspaceFollowFrame} WorkspaceFollowFrame */
+  /** @typedef {import('../types.d.ts').SessionReadFrame} SessionReadFrame */
   /** @typedef {import('../types.d.ts').WorkspaceBaselineValue} WorkspaceBaselineValue */
   /** @typedef {import('../types.d.ts').Workspace} Workspace */
   /** @typedef {import('../types.d.ts').MuxItemFrame} MuxItemFrame */
@@ -126,8 +127,8 @@
       chatEmpty: '发消息开始对话\n可以传文件给智能体',
       loadFail: '加载失败，点右上角刷新重试',
       desktop: '进入桌面版',
-      connOn: '已连接',
       connWait: '正在连接',
+      connRetry: '正在重连',
       connErr: '连接断开',
       jumpDown: '回到底部',
       justNow: '刚刚',
@@ -312,8 +313,8 @@
       chatEmpty: 'Send a message to start\nattach a file for the agent',
       loadFail: 'Load failed — tap refresh to retry',
       desktop: 'Open desktop version',
-      connOn: 'Connected',
       connWait: 'Connecting',
+      connRetry: 'Reconnecting',
       connErr: 'Disconnected',
       jumpDown: 'Back to bottom',
       justNow: 'just now',
@@ -689,7 +690,7 @@
   var downTimer = null
   /** @type {WebSocket | null} */
   var muxWs = null
-  /** @type {any} connection status dot element */
+  /** @type {any} connection status text element */
   var connEl = null
   /** @type {string | null} $events ready 帧给的 clientId（waterfall 应答用） */
   var eventsClientId = null      // $events ready 帧给的 clientId（waterfall 应答用）
@@ -701,17 +702,33 @@
   var streamWarned = Object.create(null)
   /** 本连接内 workspace/follow 流是否已重开过一次（防错误循环） */
   var wsStreamRetried = false
+  var STREAM_READ = 'rd'        // sessionStatus/follow 的 streamId（宿主会话阅读状态）
+  var readingSupported = true   // 宿主没有该流（0.2.2）时置 false，退回页面内兜底
+  /** @type {Object.<string, boolean>} 进入会话时阅读基线还没到，先记下待标已读 */
+  var ackQueue = Object.create(null)
+  /** @type {Object.<string, boolean>} 在途的标已读请求，防同一会话重复发送 */
+  var ackInFlight = Object.create(null)
 
   /**
-   * 全局流（$events / workspace/follow）的 error 帧。每条流每连接只告警一次；
-   * workspace/follow 失败时重开一次（归档集只能从它的 baseline 拿，0.2.2 宿主
-   * 没有 workspace 的一元刷新接口），再失败保持「全在未分组」降级。
+   * 全局流（$events / workspace/follow / sessionStatus/follow）的 error 帧。
+   * 每条流每连接只告警一次；workspace/follow 失败时重开一次（归档集只能从它的
+   * baseline 拿，0.2.2 宿主没有 workspace 的一元刷新接口），再失败保持「全在未分组」降级。
+   * 0.2.2 没有会话阅读状态流：收到它的 error 后切到页面内兜底，不再重开。
    * @param {string} streamId @param {any} err
    */
   function onStreamError(streamId, err) {
     if (!streamWarned[streamId]) {
       streamWarned[streamId] = true
       console.warn('[stream]', streamId, err)
+    }
+    if (streamId === STREAM_READ) {
+      if (readingSupported) {
+        readingSupported = false
+        state.reading = Object.create(null)
+        ackQueue = Object.create(null)
+        if (state.view === 'list') refreshUnreadDots()
+      }
+      return
     }
     if (streamId !== STREAM_WS || wsStreamRetried) return
     wsStreamRetried = true
@@ -720,16 +737,25 @@
 
   /** @param {'wait' | 'on' | 'bad'} state */
   function setConn(state) {
+    var prev = connState
     connState = state
     muxOpen = state === 'on'
     if (!connEl) return
-    connEl.className = 'conn' + (state === 'on' ? ' on' : state === 'bad' ? ' bad' : ' wait')
-    var label = state === 'on' ? T.connOn : state === 'bad' ? T.connErr : T.connWait
-    connEl.setAttribute('aria-label', label)
-    connEl.title = label
-    // D1: colour alone was the only signal (8px dot). While connected the dot
-    // stays quiet; the degraded states spell themselves out as a text pill.
-    connEl.textContent = state === 'on' ? '' : label
+    // 正常连接不显示任何东西；首次加载还没失败前也保持安静，避免闪一下「正在连接」。
+    // 连接中/断开才出现文字提示：断过线是「正在重连」，从未连上的失败是「正在连接」，
+    // 彻底断开或浏览器离线是「连接断开」。
+    var show = state !== 'on' && (state === 'bad' || prev === 'bad' || muxEverOpen || muxFails > 0 || downSince > 0)
+    var label = state === 'bad' ? T.connErr : (muxEverOpen ? T.connRetry : T.connWait)
+    connEl.className = 'conn' + (state === 'on' ? '' : state === 'bad' ? ' bad' : ' wait')
+    connEl.hidden = !show
+    connEl.textContent = show ? label : ''
+    if (show) {
+      connEl.setAttribute('aria-label', label)
+      connEl.title = label
+    } else {
+      connEl.removeAttribute('aria-label')
+      connEl.removeAttribute('title')
+    }
   }
   function clearDownTimer() {
     if (downTimer) { clearTimeout(downTimer); downTimer = null }
@@ -820,6 +846,7 @@
       wsStreamRetried = false
       openStream(STREAM_EVENTS, '$events', {})
       openStream(STREAM_WS, 'workspace/follow', {})
+      if (readingSupported) openStream(STREAM_READ, 'sessionStatus/follow', {})
       // 重连语义：流重开 = 快照重基线（官方契约 reopen+refetch 的 rc.1 形态）；
       // 已归档会话不重开 follow（归档提示页，重连不应把历史画回来）。
       if (state.view === 'chat' && chat && chat.id && !state.archived[chat.id]) openFollow(chat.id)
@@ -847,6 +874,7 @@
       } catch (e) {}
       if (f.streamId === STREAM_EVENTS) return onEventsFrame(f.value)
       if (f.streamId === STREAM_WS) return onWorkspaceFrame(f.value)
+      if (f.streamId === STREAM_READ) return onReadingFrame(f.value)
       if (followStreamId && f.streamId === followStreamId) return onFollowFrame(f.value)
     }
     ws.onclose = function () {
@@ -1174,26 +1202,89 @@
     wsReady: false, // workspace/follow baseline applied (archived ids known)
     font: { px: 14, family: 'sans' }, // 正文字号（整数 px）+ 字体族（本机偏好，见 FONT_KEY）
     modelCatalog: null,
+    reading: Object.create(null), // sessionId -> SessionReadState（宿主未读/已读记录）
+    localUnread: Object.create(null), // 0.2.2 兜底：页面内记下的「运行结束未看」
     attachments: Object.create(null),
     uploads: Object.create(null), // sessionId -> { name }：上传中的占位 chip（成功/失败即清）
   }
 
-  // 多个运行中圆点共用同一个呼吸相位：每次渲染后把 animation-delay
-  // 按页面时间取负数，避免列表重建或新行出现时相位参差。时长与
-  // app.css 的 run-breathe 保持一致。
-  var RUN_PULSE_MS = 1800
-  var runPulseEpoch = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()
-
-  /** 让当前列表里所有运行中圆点落在同一个呼吸相位上。 */
-  function syncRunPulse() {
-    var dots = document.querySelectorAll('.srow .dot.run')
-    if (!dots.length) return
-    var now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()
-    var phase = ((now - runPulseEpoch) % RUN_PULSE_MS) / 1000
-    for (var i = 0; i < dots.length; i++) {
+  // 会话阅读状态：宿主 sessionStatus/follow 的 baseline/changed 是唯一真值，决定行首
+  // 绿灯（运行结束未查看）。0.2.2 没有这个流，读取失败后退回页面内记忆（只覆盖页面
+  // 开着时看到的运行结束）。
+  /** @param {string} id @returns {number} */
+  function completedTurnOf(id) {
+    var rec = state.reading[id]
+    return rec && typeof rec.completedTurn === 'number' ? rec.completedTurn : 0
+  }
+  /** @param {string} id @returns {boolean} */
+  function isUnread(id) {
+    if (!readingSupported) return !!state.localUnread[id]
+    var rec = state.reading[id]
+    return !!(rec && (rec.manualUnread || rec.completedTurn > rec.readTurn))
+  }
+  /** 列表行首圆点就地刷新，避免整页重建丢滚动位置与焦点。 */
+  function refreshUnreadDots() {
+    var rows = document.querySelectorAll('.srow[data-sid]')
+    for (var i = 0; i < rows.length; i++) {
       /** @type {any} */
-      var dot = dots[i]
-      dot.style.animationDelay = '-' + phase.toFixed(3) + 's'
+      var row = rows[i]
+      var dot = row.querySelector('.dot')
+      if (!dot) continue
+      if (isUnread(/** @type {string} */ (row.getAttribute('data-sid') || ''))) dot.classList.add('unread')
+      else dot.classList.remove('unread')
+    }
+  }
+  /** 向宿主要求把会话标为已读；0.2.2 只清本页兜底标记。 @param {string} id */
+  function markRead(id) {
+    if (!readingSupported) { delete state.localUnread[id]; return }
+    if (!isUnread(id) || ackInFlight[id]) return
+    ackInFlight[id] = true
+    Rpc.rpc('sessionStatus/mark', { sessionId: id, action: { type: 'read', throughTurn: completedTurnOf(id) } })
+      .then(function () { delete ackInFlight[id] }, function (e) {
+        delete ackInFlight[id]
+        console.warn('[reading]', e)
+      })
+  }
+  /** 用户点进会话：立刻标读；阅读基线未到时先排队，基线到了补发。 @param {string} id */
+  function readOnEnter(id) {
+    if (state.archived[id]) return
+    if (!readingSupported) { delete state.localUnread[id]; return }
+    if (state.reading[id]) markRead(id)
+    else ackQueue[id] = true
+  }
+  /** 0.2.2 兜底：页面开着时看到一次运行结束（且不在看该会话）就记未读。 @param {string} id */
+  function markLocalUnread(id) {
+    if (readingSupported || !id || state.localUnread[id]) return
+    if (chat && chat.id === id && state.view === 'chat') return
+    state.localUnread[id] = true
+    if (state.view === 'list') refreshUnreadDots()
+  }
+  /** sessionStatus/follow 帧：baseline 整体替换记录，changed 更新单条。 @param {SessionReadFrame} v */
+  function onReadingFrame(v) {
+    if (!v || typeof v.type !== 'string') return
+    if (v.type === 'baseline') {
+      if (!Array.isArray(v.items)) return // 坏帧不覆盖现有记录
+      state.reading = Object.create(null)
+      var items = v.items
+      for (var i = 0; i < items.length; i++) {
+        var it = items[i]
+        if (it && typeof it.sessionId === 'string' && it.sessionId) state.reading[it.sessionId] = it
+      }
+      // 进入会话时基线还没到的，现在补标；基线是完整快照，队列一次清空。
+      for (var qid in ackQueue) {
+        if (state.reading[qid]) markRead(qid)
+        delete ackQueue[qid]
+      }
+      if (state.view === 'list') refreshUnreadDots()
+      return
+    }
+    if (v.type === 'changed') {
+      var rec = v.state
+      if (!rec || typeof rec.sessionId !== 'string' || !rec.sessionId) return
+      state.reading[rec.sessionId] = rec
+      // 正在看这条会话（人或刚点进来）：立刻标读，离开列表时不留下未读绿灯。
+      if (chat && chat.id === rec.sessionId && state.view === 'chat') markRead(rec.sessionId)
+      if (state.view === 'list') refreshUnreadDots()
     }
   }
 
@@ -2010,11 +2101,14 @@
     Rpc.rpc('session.list', {}).then(function (/** @type {SessionListResult} */ v) {
       if (state.view !== 'list') return // a chat opened mid-flight; never stomp it
       if (!v || !Array.isArray(v.items)) throw new Error('invalid session list')
+      var prevById = state.byId
       state.sessions = v.items
       state.byId = Object.create(null)
       for (var i = 0; i < state.sessions.length; i++) {
         var s = state.sessions[i]
         state.byId[s.sessionId] = s
+        // 0.2.2 兜底：刷新时上一轮还在运行、这一轮已结束 → 记未读。
+        if (prevById[s.sessionId] && prevById[s.sessionId].running && !s.running) markLocalUnread(s.sessionId)
         // 服务端最近一次告知的标题也是真值（#38-1）：added 帧钉住的初始标题不能压住
         // 首条消息后生成的标题。titles 自此是「服务端最近一次告知」的缓存，与
         // 会话页 session/title 帧的写入互斥于视图，无竞态。
@@ -2183,7 +2277,6 @@
       if (!list) return
       list.textContent = ''
       fillList(list)
-      syncRunPulse()
     })
     searchRow.appendChild(searchInput)
     app.appendChild(searchRow)
@@ -2201,7 +2294,6 @@
     list.setAttribute('role', 'main')
     fillList(list)
     app.appendChild(list)
-    syncRunPulse()
   }
 
   // 列表主体：行筛选（可见性 → 置顶档 → 搜索词）、工作区分组与空态。
@@ -2344,7 +2436,8 @@
           for (var j = 0; j < g.items.length; j++) {
             (function (s) {
               var row = el('button', 'srow')
-              row.appendChild(el('span', 'dot' + (s.running ? ' run' : '')))
+              row.setAttribute('data-sid', s.sessionId)
+              row.appendChild(el('span', 'dot' + (isUnread(s.sessionId) ? ' unread' : '')))
               var body = el('span', 'body')
               body.appendChild(el('div', 't', sessionTitle(s)))
               // meta 尾缀与「运行中」同款：置顶档在时间后追加，读屏的可访问
@@ -2407,7 +2500,6 @@
       location.href = '/'
     })
     list.appendChild(dl)
-    syncRunPulse()
   }
 
   // 【交互层】会话行面板与归档
@@ -3933,6 +4025,7 @@
     }))
     // 已归档会话（入口即知）：不打开 follow 流，直接给归档提示与回列表出口。
     if (state.archived[id]) { renderChatUnavailable(); return }
+    readOnEnter(id)
     var hd = renderHead(title, { back: true, menu: true, model: id })
     app.appendChild(hd)
     app.appendChild(el('div', 'loading', T.loading))
@@ -5717,6 +5810,9 @@
       delete state.attachments[id]
       delete state.commands[id]
       delete state.createdHere[id]
+      delete state.reading[id]
+      delete state.localUnread[id]
+      delete ackQueue[id]
       if (state.pinned[id]) { delete state.pinned[id]; savePinned() }
       // 当前打开的会话被删（多半是另一设备）：follow 流只会走错误态、重试也会失败，
       // 回列表并说明原因（#38-7）。
@@ -5735,7 +5831,12 @@
   onMux('api-session/status', function (/** @type {any} */ args) {
     var id = args && args[0]
     var running = !!(args && args[1])
-    if (typeof id === 'string' && state.byId[id]) state.byId[id].running = running
+    if (typeof id === 'string' && state.byId[id]) {
+      var wasRunning = !!state.byId[id].running
+      state.byId[id].running = running
+      // 0.2.2 兜底：看到运行从有到无且当时没在会话里，记未读。
+      if (wasRunning && !running) markLocalUnread(id)
+    }
     if (chat && chat.id === id && state.view === 'chat') applyChatRunning(running)
     scheduleRefresh()
   })

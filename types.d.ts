@@ -142,6 +142,32 @@ export type WorkspaceFollowFrame =
   | WorkspaceOrderFrame
   | WorkspaceArchivedFrame
 
+// ── sessionStatus/follow stream frames ─────────────────────────
+// Host-confirmed session reading state: which completed turn the user has seen.
+// A session is unread when manualUnread is set or completedTurn > readTurn.
+
+export interface SessionReadState {
+  sessionId: string
+  /** Latest turn that ended while the Host served the session; 0 when none. */
+  completedTurn: number
+  failed: boolean
+  readTurn: number
+  manualUnread: boolean
+  [key: string]: unknown
+}
+
+export interface SessionReadBaselineFrame {
+  type: 'baseline'
+  items: SessionReadState[]
+}
+
+export interface SessionReadChangedFrame {
+  type: 'changed'
+  state: SessionReadState
+}
+
+export type SessionReadFrame = SessionReadBaselineFrame | SessionReadChangedFrame
+
 // ── remote.mux socket frames ───────────────────────────────────
 
 export interface MuxOpenFrame {
@@ -344,6 +370,10 @@ export interface AppState {
   uploads: Record<string, { name: string } | null>
   /** Last session/modelCatalog answer; null until one arrives. */
   modelCatalog: ModelCatalog | null
+  /** sessionId -> host reading record from sessionStatus/follow. */
+  reading: Record<string, SessionReadState>
+  /** sessionId -> true: page-local fallback when the host has no reading stream (0.2.2). */
+  localUnread: Record<string, boolean>
 }
 
 /** session/modelCatalog — models grouped by provider. */

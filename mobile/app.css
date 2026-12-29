@@ -24,10 +24,12 @@
   --danger-fill: #dc2626;
   /* 深色 toast 底上的危险文字：--danger-text 压上去只有 2.07:1，换浅红 */
   --danger-on-toast: #fca5a5;
-  /* 文字级绿色：工具卡的 ✓ 与连接点共用。完成态工具卡带 0.85 透明度，
-     浅色取值按混合到页面底之后的真实渲染仍满足 4.5:1 定（contrast.test
-     守着这条配对） */
+  /* 文字级绿色：工具卡的 ✓ 用（完成态工具卡带 0.85 透明度，浅色取值按
+     混合到页面底之后的真实渲染仍满足 4.5:1 定，contrast.test 守着这条配对） */
   --ok: #146c34;
+  /* 会话行首「运行结束未查看」绿灯：比原来的连接灯浅一档，浅色底 3.3:1
+     满足非文本 3:1 底线（深色取更亮的正绿）。 */
+  --unread: #16a34a;
   --warn: #d97706;
   --bubble-user: #2563eb;
   --bubble-user-text: #ffffff;
@@ -58,6 +60,7 @@
     --accent-text: #7da3f4;
     --accent-fill: #2f5cb8;
     --ok: #4ade80;
+    --unread: #22c55e;
     --warn: #fbbf24;
     --danger: #f87171;
     --danger-text: #f87171;
@@ -205,41 +208,23 @@ html, body {
 }
 .hd .pending[hidden] { display: none; }
 
-/* connection dot */
+/* connection status: nothing while connected; a text pill only while degraded.
+   Tinted pattern matches .err; wait is amber, bad is red. */
 .conn {
   flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--text3);
-}
-.conn.on { background: var(--ok); }
-.conn.wait { background: var(--warn); animation: conn-pulse 1.2s ease-in-out infinite; }
-.conn.bad { background: var(--danger); }
-/* D1: degraded states spell themselves out — text pill instead of a bare
-   8px dot, so colour is not the only signal (same tinted pattern as .err) */
-.conn.wait, .conn.bad {
-  width: auto;
-  height: auto;
   padding: 3px 8px;
   border-radius: 999px;
+  background: rgba(217, 119, 6, 0.12);
+  color: #92400e;
   font-size: 12px;
   font-weight: 600;
   line-height: 1.4;
-  animation: none;
 }
-.conn.wait { background: rgba(217, 119, 6, 0.12); color: #92400e; }
+.conn[hidden] { display: none; }
 .conn.bad { background: rgba(220, 38, 38, 0.1); color: #b91c1c; }
 @media (prefers-color-scheme: dark) {
-  .conn.wait { background: rgba(251, 191, 36, 0.15); color: #fbbf24; }
+  .conn { background: rgba(251, 191, 36, 0.15); color: #fbbf24; }
   .conn.bad { background: rgba(248, 113, 113, 0.15); color: #fca5a5; }
-}
-@keyframes conn-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .conn.wait { animation: none; }
 }
 
 /* ── session list ───────────────────────────────────────────── */
@@ -365,19 +350,8 @@ html, body {
   border-radius: 50%;
   background: transparent;
 }
-/* 运行中：蓝色呼吸，和顶部连接灯（绿/黄/红）区分 */
-.srow .dot.run {
-  background: var(--accent);
-  animation: run-breathe 1.8s ease-in-out infinite;
-  will-change: opacity, transform;
-}
-@keyframes run-breathe {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.35; transform: scale(0.8); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .srow .dot.run { animation: none; }
-}
+/* 运行结束但未查看：常亮绿灯（浅绿，不再有运行中呼吸灯） */
+.srow .dot.unread { background: var(--unread); }
 .srow .body { display: flex; align-items: baseline; flex: 1; min-width: 0; }
 .srow .t {
   flex: 1;

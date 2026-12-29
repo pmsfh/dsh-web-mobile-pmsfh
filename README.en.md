@@ -150,7 +150,7 @@ the page is closed and reopened.
 | `0.2.2` line (`0.2.2-rc.1` through `0.2.2`) | Supported; tested on `rc.1`, `rc.2`, `rc.3`, `rc.4`, `rc.5` |
 | `0.2.3` line (alpha prereleases through the final release) | Inside the declared range; `0.2.3-alpha.3` tested, with the login gate now admitted by DSH's route authentication; earlier alphas and the final release are untested and get retested once released |
 | `0.3` line (alpha prereleases through rc) | Inside the declared range; `0.3.0-rc.1` and `0.3.0-rc.2` passed a real temporary-instance test; later 0.3.x releases are untested individually |
-| `0.4` line (alpha prereleases through rc) | Inside the declared range; `0.4.0-rc.1` passed a static contract review with the endpoint differences adapted; not yet tested on a temporary instance |
+| `0.4` line (alpha prereleases through rc) | Inside the declared range; `0.4.0-rc.1` adapted and passed an isolated-instance run (default 30/30, extended 33/33); other 0.4 prereleases not tested individually |
 | `0.5.0` and later | Outside the declared range; endpoint signatures may change |
 
 At install time the DSH version is checked against `engines.dsh` in

@@ -120,6 +120,7 @@
       faCancel: '取消',
       faEnable: '启用完全权限',
       untitled: '新会话',
+      unreadA11y: '未读',
       loading: '加载中…',
       empty: '还没有会话',
       emptyCta: '新建会话',
@@ -306,6 +307,7 @@
       faCancel: 'Cancel',
       faEnable: 'Enable Full access',
       untitled: 'New session',
+      unreadA11y: 'Unread',
       loading: 'Loading…',
       empty: 'No sessions yet',
       emptyCta: 'New session',
@@ -709,11 +711,25 @@
   /** @type {Object.<string, boolean>} 在途的标已读请求，防同一会话重复发送 */
   var ackInFlight = Object.create(null)
 
+  /** 判断错误是否表示宿主没有 sessionStatus/follow 端点（0.2.2）。
+   * @param {any} err @returns {boolean} */
+  function readingStreamMissing(/** @type {any} */ err) {
+    if (!err || typeof err !== 'object') return false
+    var code = typeof err.code === 'string' ? err.code : ''
+    var message = typeof err.message === 'string' ? err.message : ''
+    if (/unknown endpoint|endpoint not found|no such endpoint|no active Remote method exports|has no callable method|definition was withdrawn/i.test(message)) {
+      return true
+    }
+    return code === 'gateway/method-unavailable' || code === 'gateway/definition-unavailable'
+      || code === 'gateway/unknown-endpoint'
+  }
   /**
    * 全局流（$events / workspace/follow / sessionStatus/follow）的 error 帧。
    * 每条流每连接只告警一次；workspace/follow 失败时重开一次（归档集只能从它的
-   * baseline 拿，0.2.2 宿主没有 workspace 的一元刷新接口），再失败保持「全在未分组」降级。
-   * 0.2.2 没有会话阅读状态流：收到它的 error 后切到页面内兜底，不再重开。
+   * baseline 拿，0.2.2 宿主没有 workspace 的一元刷新接口），再失败保持「全在
+   * 未分组」降级。
+   * 0.2.2 没有会话阅读状态流：只有明确缺少端点（旧宿主）才切到页面内兜底；
+   * 临时错误保留当前记录，等下一次 onopen 重开（不永久关闭该功能）。
    * @param {string} streamId @param {any} err
    */
   function onStreamError(streamId, err) {
@@ -722,12 +738,11 @@
       console.warn('[stream]', streamId, err)
     }
     if (streamId === STREAM_READ) {
-      if (readingSupported) {
-        readingSupported = false
-        state.reading = Object.create(null)
-        ackQueue = Object.create(null)
-        if (state.view === 'list') refreshUnreadDots()
-      }
+      if (!readingSupported || !readingStreamMissing(err)) return
+      readingSupported = false
+      state.reading = Object.create(null)
+      ackQueue = Object.create(null)
+      if (state.view === 'list') refreshUnreadDots()
       return
     }
     if (streamId !== STREAM_WS || wsStreamRetried) return
@@ -1230,8 +1245,12 @@
       var row = rows[i]
       var dot = row.querySelector('.dot')
       if (!dot) continue
-      if (isUnread(/** @type {string} */ (row.getAttribute('data-sid') || ''))) dot.classList.add('unread')
+      var unread = isUnread(/** @type {string} */ (row.getAttribute('data-sid') || ''))
+      if (unread) dot.classList.add('unread')
       else dot.classList.remove('unread')
+      if (typeof row.__ariaBase === 'string') {
+        row.setAttribute('aria-label', row.__ariaBase + (unread ? ' ' + T.unreadA11y : ''))
+      }
     }
   }
   /** 向宿主要求把会话标为已读；0.2.2 只清本页兜底标记。 @param {string} id */
@@ -1245,12 +1264,27 @@
         console.warn('[reading]', e)
       })
   }
-  /** 用户点进会话：立刻标读；阅读基线未到时先排队，基线到了补发。 @param {string} id */
+  /** 页面可见且窗口聚焦时才自动标读（对齐宿主官方客户端口径）。 */
+  function canAutoRead() {
+    return document.visibilityState === 'visible' && document.hasFocus()
+  }
+  /** 可见且聚焦恢复后，补发排队中或会话内等待的自动标读。 */
+  function flushPendingRead() {
+    if (!canAutoRead()) return
+    for (var qid in ackQueue) {
+      if (!state.reading[qid]) continue
+      delete ackQueue[qid]
+      markRead(qid)
+    }
+    if (state.view === 'chat' && chat && chat.id && !state.archived[chat.id]) markRead(chat.id)
+  }
+  /** 用户点进会话：立刻标读；阅读基线未到或页面不可见时先排队，条件满足后补发。 @param {string} id */
   function readOnEnter(id) {
     if (state.archived[id]) return
     if (!readingSupported) { delete state.localUnread[id]; return }
-    if (state.reading[id]) markRead(id)
-    else ackQueue[id] = true
+    if (!state.reading[id] || !canAutoRead()) { ackQueue[id] = true; return }
+    delete ackQueue[id]
+    markRead(id)
   }
   /** 0.2.2 兜底：页面开着时看到一次运行结束（且不在看该会话）就记未读。 @param {string} id */
   function markLocalUnread(id) {
@@ -1258,6 +1292,22 @@
     if (chat && chat.id === id && state.view === 'chat') return
     state.localUnread[id] = true
     if (state.view === 'list') refreshUnreadDots()
+  }
+  /** @param {any} raw @returns {import('../types.d.ts').SessionReadState | null} */
+  function normalizeReadingState(raw) {
+    if (!raw || typeof raw !== 'object') return null
+    if (typeof raw.sessionId !== 'string' || !raw.sessionId) return null
+    if (typeof raw.completedTurn !== 'number' || !isFinite(raw.completedTurn) || raw.completedTurn < 0) return null
+    if (typeof raw.readTurn !== 'number' || !isFinite(raw.readTurn) || raw.readTurn < 0) return null
+    if (typeof raw.manualUnread !== 'boolean') return null
+    if (raw.failed !== undefined && typeof raw.failed !== 'boolean') return null
+    return {
+      sessionId: raw.sessionId,
+      completedTurn: raw.completedTurn,
+      failed: raw.failed === true,
+      readTurn: raw.readTurn,
+      manualUnread: raw.manualUnread,
+    }
   }
   /** sessionStatus/follow 帧：baseline 整体替换记录，changed 更新单条。 @param {SessionReadFrame} v */
   function onReadingFrame(v) {
@@ -1267,26 +1317,33 @@
       state.reading = Object.create(null)
       var items = v.items
       for (var i = 0; i < items.length; i++) {
-        var it = items[i]
-        if (it && typeof it.sessionId === 'string' && it.sessionId) state.reading[it.sessionId] = it
+        var it = normalizeReadingState(items[i])
+        if (it) state.reading[it.sessionId] = it
       }
-      // 进入会话时基线还没到的，现在补标；基线是完整快照，队列一次清空。
+      // 进入会话时基线还没到的，现在补标；页面不可见/未聚焦时留在队列等恢复。
       for (var qid in ackQueue) {
-        if (state.reading[qid]) markRead(qid)
+        if (!state.reading[qid]) { delete ackQueue[qid]; continue }
+        if (!canAutoRead()) continue
         delete ackQueue[qid]
+        markRead(qid)
       }
       if (state.view === 'list') refreshUnreadDots()
       return
     }
     if (v.type === 'changed') {
-      var rec = v.state
-      if (!rec || typeof rec.sessionId !== 'string' || !rec.sessionId) return
+      var rec = normalizeReadingState(v.state)
+      if (!rec) return
       state.reading[rec.sessionId] = rec
-      // 正在看这条会话（人或刚点进来）：立刻标读，离开列表时不留下未读绿灯。
-      if (chat && chat.id === rec.sessionId && state.view === 'chat') markRead(rec.sessionId)
+      // 正在看这条会话且页面可见聚焦：立刻标读；隐藏时留到恢复后补标。
+      if (chat && chat.id === rec.sessionId && state.view === 'chat' && canAutoRead()) {
+        delete ackQueue[rec.sessionId]
+        markRead(rec.sessionId)
+      }
       if (state.view === 'list') refreshUnreadDots()
     }
   }
+  document.addEventListener('visibilitychange', flushPendingRead)
+  window.addEventListener('focus', flushPendingRead)
 
   /** @param {any} s @returns {string} */
   function sessionTitle(s) {
@@ -2437,7 +2494,8 @@
             (function (s) {
               var row = el('button', 'srow')
               row.setAttribute('data-sid', s.sessionId)
-              row.appendChild(el('span', 'dot' + (isUnread(s.sessionId) ? ' unread' : '')))
+              var unread = isUnread(s.sessionId)
+              row.appendChild(el('span', 'dot' + (unread ? ' unread' : '')))
               var body = el('span', 'body')
               body.appendChild(el('div', 't', sessionTitle(s)))
               // meta 尾缀与「运行中」同款：置顶档在时间后追加，读屏的可访问
@@ -2463,8 +2521,11 @@
               row.appendChild(go)
               // S16: 可见文本里标题与时间并排一行「Alpha 刚刚」（#41-2），读屏按
               // 可访问名称播报；running/置顶缀仍在 aria-label 与可见文本的 meta
-              // 尾部同步出现。没有时间时不留悬空分隔符。
-              row.setAttribute('aria-label', sessionTitle(s) + (meta ? ' ' + meta : ''))
+              // 尾部同步出现。没有时间时不留悬空分隔符。未读状态只进 aria-label，
+              // 不增加可见文字。
+              var ariaBase = sessionTitle(s) + (meta ? ' ' + meta : '')
+              row.__ariaBase = ariaBase
+              row.setAttribute('aria-label', ariaBase + (unread ? ' ' + T.unreadA11y : ''))
               row.addEventListener('click', function () {
                 if (rowLp.wasFired()) return // long-press already acted
                 location.hash = '#/s/' + encodeURIComponent(s.sessionId)

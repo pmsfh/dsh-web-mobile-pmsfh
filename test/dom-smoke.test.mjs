@@ -5978,6 +5978,51 @@ test('reading state lights the row dot until the session is opened, then host re
   assert.deepEqual(app.errors, [])
 })
 
+test('a malformed reading changed frame keeps the previous unread record', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  app.ws.emit('rd', {
+    type: 'baseline',
+    items: [{ sessionId: 's1', completedTurn: 2, failed: false, readTurn: 1, manualUnread: false }],
+  })
+  await waitFor(() => app.document.querySelectorAll('.srow .dot.unread').length === 1)
+  app.ws.emit('rd', { type: 'changed', state: { sessionId: 's1' } })
+  await sleep(20)
+  assert.ok(app.document.querySelector('.srow[data-sid="s1"] .dot.unread'), 'the invalid frame must not clear the unread state')
+  app.ws.emit('rd', {
+    type: 'changed',
+    state: { sessionId: 's1', completedTurn: 2, failed: false, readTurn: 2, manualUnread: false },
+  })
+  await waitFor(() => app.document.querySelectorAll('.srow .dot.unread').length === 0)
+  assert.deepEqual(app.errors, [])
+})
+
+test('an unread row exposes its state in the accessible name without changing visible text', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  app.ws.emit('rd', {
+    type: 'baseline',
+    items: [
+      { sessionId: 's1', completedTurn: 2, failed: false, readTurn: 1, manualUnread: false },
+      { sessionId: 's2', completedTurn: 3, failed: false, readTurn: 3, manualUnread: false },
+    ],
+  })
+  await waitFor(() => app.document.querySelectorAll('.srow .dot.unread').length === 1)
+  const row = app.document.querySelector('.srow[data-sid="s1"]')
+  const visible = row.querySelector('.body').textContent
+  assert.equal(row.getAttribute('aria-label'), visible + ' Unread')
+  assert.equal(row.querySelector('.body').textContent, visible, 'the visible row text is unchanged')
+  app.ws.emit('rd', {
+    type: 'changed',
+    state: { sessionId: 's1', completedTurn: 2, failed: false, readTurn: 2, manualUnread: false },
+  })
+  await waitFor(() => app.document.querySelectorAll('.srow .dot.unread').length === 0)
+  assert.equal(row.getAttribute('aria-label'), visible, 'clearing the unread dot removes the suffix')
+  assert.deepEqual(app.errors, [])
+})
+
 test('a session opened before the reading baseline sends its read mark once the baseline arrives', async (t) => {
   const app = createApp()
   t.after(() => app.dom.window.close())
@@ -6015,6 +6060,110 @@ test('a completion arriving while its session is open is marked read at once', a
   })
   await sleep(20)
   assert.equal(marks().length, 1, 'the host ack does not loop another mark')
+  assert.deepEqual(app.errors, [])
+})
+
+test('a hidden or unfocused page defers marking the open session read', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  let visible = 'hidden'
+  let focused = true
+  Object.defineProperty(app.document, 'visibilityState', { configurable: true, get: () => visible })
+  app.document.hasFocus = () => focused
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  app.ws.emit('rd', {
+    type: 'baseline',
+    items: [{ sessionId: 's1', completedTurn: 2, failed: false, readTurn: 1, manualUnread: false }],
+  })
+  await waitFor(() => app.document.querySelectorAll('.srow .dot.unread').length === 1)
+  await openChat(app, 's1')
+  await sleep(30)
+  const marks = () => app.calls.filter((c) => c.path.endsWith('/api/sessionStatus/mark'))
+  assert.equal(marks().length, 0, 'opening a hidden page does not mark read')
+  visible = 'visible'
+  focused = false
+  app.document.dispatchEvent(new app.window.Event('visibilitychange'))
+  await sleep(30)
+  assert.equal(marks().length, 0, 'a visible but unfocused page does not mark read')
+  focused = true
+  app.window.dispatchEvent(new app.window.Event('focus'))
+  await waitFor(() => marks().length === 1)
+  assert.deepEqual(marks()[0].body.payload.args, { sessionId: 's1', action: { type: 'read', throughTurn: 2 } })
+  assert.deepEqual(app.errors, [])
+})
+
+test('a completion arriving while the page is hidden is marked when focus returns', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  app.ws.emit('rd', { type: 'baseline', items: [] })
+  await openChat(app, 's1')
+  let visible = 'hidden'
+  let focused = true
+  Object.defineProperty(app.document, 'visibilityState', { configurable: true, get: () => visible })
+  app.document.hasFocus = () => focused
+  app.ws.emit('rd', {
+    type: 'changed',
+    state: { sessionId: 's1', completedTurn: 5, failed: false, readTurn: 0, manualUnread: false },
+  })
+  await sleep(30)
+  const marks = () => app.calls.filter((c) => c.path.endsWith('/api/sessionStatus/mark'))
+  assert.equal(marks().length, 0, 'a completion on a hidden page is not acknowledged yet')
+  visible = 'visible'
+  focused = false
+  app.document.dispatchEvent(new app.window.Event('visibilitychange'))
+  await sleep(30)
+  assert.equal(marks().length, 0, 'focus is still required')
+  focused = true
+  app.window.dispatchEvent(new app.window.Event('focus'))
+  await waitFor(() => marks().length === 1)
+  assert.deepEqual(marks()[0].body.payload.args, { sessionId: 's1', action: { type: 'read', throughTurn: 5 } })
+  assert.deepEqual(app.errors, [])
+})
+
+test('a transient reading stream error keeps the reading state and reopens the stream after reconnect', async (t) => {
+  const app = createApp({ reconnectMs: 15 })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  app.ws.emit('rd', {
+    type: 'baseline',
+    items: [{ sessionId: 's1', completedTurn: 2, failed: false, readTurn: 1, manualUnread: false }],
+  })
+  await waitFor(() => app.document.querySelectorAll('.srow .dot.unread').length === 1)
+  app.ws.onmessage({ data: JSON.stringify({
+    type: 'error',
+    streamId: 'rd',
+    error: { code: 'gateway/service-unavailable', message: 'temporarily unavailable' },
+  }) })
+  await sleep(20)
+  assert.equal(app.document.querySelectorAll('.srow .dot.unread').length, 1, 'unread state survives a transient stream error')
+  const sockets = app.window.WebSocket.instances
+  sockets[0].close()
+  await waitFor(() => sockets.length === 2)
+  sockets[1].open()
+  const reopened = sockets[1].sent.filter((f) => f.type === 'open' && f.endpoint === 'sessionStatus/follow')
+  assert.equal(reopened.length, 1, 'reconnect reopens the reading stream')
+  assert.deepEqual(app.errors, [])
+})
+
+test('a modern gateway reporting no active reading endpoint downgrades without retrying', async (t) => {
+  const app = createApp({ reconnectMs: 15 })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  app.ws.onmessage({ data: JSON.stringify({
+    type: 'error',
+    streamId: 'rd',
+    error: { code: 'gateway/invocation-unavailable', message: 'no active Remote method exports this endpoint' },
+  }) })
+  const sockets = app.window.WebSocket.instances
+  sockets[0].close()
+  await waitFor(() => sockets.length === 2)
+  sockets[1].open()
+  assert.equal(
+    sockets[1].sent.some((f) => f.type === 'open' && f.endpoint === 'sessionStatus/follow'),
+    false,
+    'a known missing endpoint is not retried on reconnect',
+  )
   assert.deepEqual(app.errors, [])
 })
 

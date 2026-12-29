@@ -3129,7 +3129,15 @@
   // 由调用方决定（#34-2：留在面板重试），这里只 toast 一次。
   function applyPerm(/** @type {any} */ sid, /** @type {any} */ preset) {
     return Rpc.rpc('commands/execute', { agentId: sid, line: '/permission ' + preset, submittedAttachments: [] }).then(
-      function () { return true },
+      function (/** @type {any} */ v) {
+        var r = v && v.result
+        if (!r || r.kind !== 'success') {
+          console.error('[permission]', (r && r.text) || r || v)
+          toast(T.permFail)
+          return false
+        }
+        return true
+      },
       function (/** @type {any} */ e) {
         console.error('[permission]', e)
         if (!Rpc.isRpcTimeout(e)) toast(T.permFail)
@@ -4684,9 +4692,22 @@
         agentId: sessionId,
         line: text,
         submittedAttachments: atts.map(function (a) { return { type: 'file', receiptId: a.receiptId } }),
-      }).then(function (v) {
+      }).then(function (/** @type {any} */ v) {
         var r = v && v.result
-        if (r && r.text) toast(r.text, r.kind === 'error' ? 'error' : undefined)
+        if (!r || r.kind !== 'success') {
+          toast((r && r.text) || T.cmdFail, 'error')
+          // 业务失败（含缺少 result）不消耗用户输入：输入区空着才回填，新输入不覆盖；
+          // 本次附件留在候选区，便于原地重试。
+          if (!input.value) {
+            input.value = text
+            state.drafts[sessionId] = text
+            autoGrowInput(input)
+          }
+          paintAttachChips(sessionId)
+          if (chat && chat.id === sessionId) paintComposer()
+          return
+        }
+        if (r.text) toast(r.text)
         var live = attachList(sessionId)
         for (var ri = live.length - 1; ri >= 0; ri--) {
           if (sentAtts.indexOf(live[ri]) >= 0) live.splice(ri, 1)

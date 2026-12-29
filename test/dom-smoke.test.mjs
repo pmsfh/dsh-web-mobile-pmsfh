@@ -112,6 +112,7 @@ function createApp(opts = {}) {
     let value = {}
     if (path.endsWith('/api/session/list')) value = { items: opts.sessions || SESSIONS }
     else if (path.endsWith('/api/session/models')) value = { groups: [] }
+    else if (path.endsWith('/api/commands/execute')) value = { commandId: 'cmd-1', result: { kind: 'success' } }
     const custom = Object.keys(RPC).find((suffix) => path.endsWith(suffix))
     if (custom) {
       const out = RPC[custom](body)
@@ -2619,7 +2620,7 @@ test('a failed permission landing keeps the sheet open and retries the same sess
   let permOk = false
   const app = createApp({ rpc: {
     '/api/session/create': () => ({ sessionId: 's9' }),
-    '/api/commands/execute': () => (permOk ? {} : { __error: 'perm boom' }),
+    '/api/commands/execute': () => (permOk ? { commandId: 'cmd-1', result: { kind: 'success' } } : { __error: 'perm boom' }),
   } })
   t.after(() => app.dom.window.close())
   await waitFor(() => app.document.querySelector('.srow'))
@@ -2647,6 +2648,31 @@ test('a failed permission landing keeps the sheet open and retries the same sess
   await waitFor(() => app.document.querySelector('.c-input'), 3000)
   assert.equal(app.document.location.hash, '#/s/s9', 'navigation happens after the permission lands')
   assert.equal(app.calls.filter((c) => c.path.endsWith('/api/session/create')).length, 1, 'the retry reuses the same session')
+  assert.deepEqual(app.errors.filter((e) => !String(e).includes('[permission]')), [])
+})
+
+test('a permission command that resolves with an error result keeps the sheet open', async (t) => {
+  const app = createApp({ rpc: {
+    '/api/session/create': () => ({ sessionId: 's9' }),
+    '/api/commands/execute': () => ({ commandId: 'cmd-1', result: { kind: 'error', text: 'preset rejected' } }),
+  } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelector('.srow'))
+  app.document.querySelector('.hd button[aria-label="New session"]').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('New session')).click()
+  await waitFor(() => app.document.querySelector('.sheet .cs-create'))
+  app.document.querySelectorAll('.sheet .cs-ws')[0].click()
+  await waitFor(() => !app.document.querySelector('.cs-create').disabled)
+  app.document.querySelector('.cs-create').click()
+  await waitFor(() => {
+    const b = app.document.querySelector('.cs-create')
+    return b && b.textContent === 'Retry creation'
+  }, 3000)
+
+  assert.ok(app.document.querySelector('.sheet .cs-create'), 'the sheet stays open on an error result')
+  assert.equal(app.document.location.hash, '', 'no navigation before the permission lands')
+  assert.equal(app.document.querySelector('.cs-create').textContent, 'Retry creation')
   assert.deepEqual(app.errors.filter((e) => !String(e).includes('[permission]')), [])
 })
 
@@ -2682,7 +2708,7 @@ test('closing the sheet during permission landing archives the orphan session', 
 test('closing the sheet while the permission is landing archives instead of navigating', async (t) => {
   const app = createApp({ rpc: {
     '/api/session/create': () => ({ sessionId: 's9' }),
-    '/api/commands/execute': () => ({}),
+    '/api/commands/execute': () => ({ commandId: 'cmd-1', result: { kind: 'success' } }),
     '/api/workspace/archiveSession': () => ({ archivedSessionIds: ['s9'] }),
   } })
   t.after(() => app.dom.window.close())
@@ -2721,7 +2747,7 @@ test('closing the sheet while the permission is landing archives instead of navi
 test('closing the sheet while the session is being created archives it on return', async (t) => {
   const app = createApp({ rpc: {
     '/api/session/create': () => ({ sessionId: 's9' }),
-    '/api/commands/execute': () => ({}),
+    '/api/commands/execute': () => ({ commandId: 'cmd-1', result: { kind: 'success' } }),
     '/api/workspace/archiveSession': () => ({ archivedSessionIds: ['s9'] }),
   } })
   t.after(() => app.dom.window.close())
@@ -2823,7 +2849,7 @@ test('cancelling a pending-path create rolls the workspace back with the session
 test('double-clicking create sends the session RPC once', async (t) => {
   const app = createApp({ rpc: {
     '/api/session/create': () => ({ sessionId: 's9' }),
-    '/api/commands/execute': () => ({}),
+    '/api/commands/execute': () => ({ commandId: 'cmd-1', result: { kind: 'success' } }),
   } })
   t.after(() => app.dom.window.close())
   await waitFor(() => app.document.querySelector('.srow'))
@@ -3989,7 +4015,7 @@ test('a session created here keeps its workspace grouping until the server proje
   const app = createApp({ rpc: {
     '/api/session/list': () => ({ items: [...SESSIONS, ...(created ? [created] : [])] }),
     '/api/session/create': () => { created = { sessionId: 's9', updatedAt: 999, blank: false, projections: { values: { title: 'ZZ New' } } }; return { sessionId: 's9' } },
-    '/api/commands/execute': () => ({}),
+    '/api/commands/execute': () => ({ commandId: 'cmd-1', result: { kind: 'success' } }),
   } })
   t.after(() => app.dom.window.close())
   await waitFor(() => app.document.querySelectorAll('.srow').length >= 3)
@@ -5730,7 +5756,70 @@ test('a command declaring attachments carries the receipts and error results toa
   const call = app.calls.find((c) => c.path.endsWith('/api/commands/execute'))
   assert.deepEqual(call.body.payload.args.submittedAttachments, [{ type: 'file', receiptId: 'rc1' }], 'the declared-attachments command carries the receipt')
   await waitFor(() => toasts.includes('plan rejected'))
+  await sleep(40)
   assert.ok(app.document.querySelector('.mtoast').classList.contains('mtoast-error'), 'an error result toasts with the error style')
+  assert.equal(input.value, '/plan on', 'the failed command line returns to the composer')
+  assert.ok(app.document.querySelector('.c-chip-x'), 'the sent attachment stays selected for a retry')
+})
+
+test('a command with a malformed result restores the line to the composer', async (t) => {
+  const app = createApp({
+    rpc: {
+      '/api/commands/list': () => CMDS,
+      '/api/commands/execute': () => ({ commandId: 'cmd-1' }),
+    },
+  })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  emitSnapshot(app, [])
+  await waitFor(() => app.document.querySelector('.c-input'))
+  await waitFor(() => app.calls.some((c) => c.path.endsWith('/api/commands/list')))
+  await sleep(120)
+  const toasts = watchToasts(app)
+  const input = app.document.querySelector('.c-input')
+  input.value = '/compact'
+  input.dispatchEvent(new app.window.Event('input', { bubbles: true }))
+  app.document.querySelector('.c-send').click()
+  await waitFor(() => toasts.includes('Command failed'))
+  await sleep(40)
+  assert.equal(input.value, '/compact', 'a result without a success kind is not consumed as sent')
+})
+
+test('a failed command does not overwrite text typed while the request was in flight', async (t) => {
+  const app = createApp({
+    rpc: {
+      '/api/commands/list': () => CMDS,
+      '/api/commands/execute': () => ({ commandId: 'cmd-2', result: { kind: 'error', text: 'plan rejected' } }),
+    },
+  })
+  t.after(() => app.dom.window.close())
+  const real = app.window.fetch.bind(app.window)
+  let release
+  let executeStarted = false
+  const gate = new Promise((r) => { release = r })
+  app.window.fetch = async (url, init) => {
+    if (String(url).endsWith('/api/commands/execute')) { executeStarted = true; await gate }
+    return real(url, init)
+  }
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  emitSnapshot(app, [])
+  await waitFor(() => app.document.querySelector('.c-input'))
+  await waitFor(() => app.calls.some((c) => c.path.endsWith('/api/commands/list')))
+  await sleep(120)
+  const toasts = watchToasts(app)
+  const input = app.document.querySelector('.c-input')
+  input.value = '/plan on'
+  input.dispatchEvent(new app.window.Event('input', { bubbles: true }))
+  app.document.querySelector('.c-send').click()
+  await waitFor(() => executeStarted)
+  input.value = 'new draft'
+  input.dispatchEvent(new app.window.Event('input', { bubbles: true }))
+  release()
+  await waitFor(() => toasts.includes('plan rejected'))
+  await sleep(40)
+  assert.equal(input.value, 'new draft', 'the failed line must not overwrite a newer draft')
 })
 
 test('a chat follow snapshot requests the smaller tail window', async (t) => {

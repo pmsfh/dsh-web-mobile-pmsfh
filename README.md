@@ -10,7 +10,7 @@ DeepSeek Harness 的移动端页面插件：移动设备打开主站自动进入
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![topic](https://img.shields.io/badge/topic-dsh--plugin-amber)](https://github.com/topics/dsh-plugin)
 [![npm](https://img.shields.io/npm/v/dsh-web-mobile-pmsfh.svg)](https://www.npmjs.com/package/dsh-web-mobile-pmsfh)
-[![dsh](https://img.shields.io/badge/dsh-0.2.2%20~%200.3-5B6EF5)](https://github.com/deepseek-ai/deepseek-harness)
+[![dsh](https://img.shields.io/badge/dsh-0.2.2%20~%200.4-5B6EF5)](https://github.com/deepseek-ai/deepseek-harness)
 
 ## 功能概览
 
@@ -26,7 +26,7 @@ DeepSeek Harness 的移动端页面插件：移动设备打开主站自动进入
 
 ## 快速开始
 
-环境要求：DSH `0.2.2` 至 `0.3` 全部版本，含预发布（见「兼容性」）；DSH 0.3 自身要求 Node.js ≥ 26.13.1，插件本身要求 Node.js ≥ 24；`dsh plugin`
+环境要求：DSH `0.2.2` 至 `0.4` 全部版本，含预发布（见「兼容性」）；DSH 0.3 / 0.4 自身要求 Node.js ≥ 26.13.1，插件本身要求 Node.js ≥ 24；`dsh plugin`
 需要 pnpm，经 corepack 启用或全局安装：
 
 ```bash
@@ -79,15 +79,16 @@ sudo systemctl restart dsh-web
 | `0.2.2` 系列（`0.2.2-rc.1` 至 `0.2.2`） | 已适配，`rc.1` / `rc.2` / `rc.3` / `rc.4` / `rc.5` 实测 |
 | `0.2.3` 系列（alpha 预发布至正式版） | 声明范围内；`0.2.3-alpha.3` 实测通过，登录门改由 DSH 路由鉴权放行；早期 alpha 与正式版未实测，正式版发布后复测 |
 | `0.3` 系列（alpha 预发布至 rc） | 声明范围内；`0.3.0-rc.1` / `0.3.0-rc.2` 已在临时隔离实例实测通过；后续 0.3.x 未逐个实测 |
-| `0.4.0` 及以后 | 不在声明范围，端点签名可能变动 |
+| `0.4` 系列（alpha 预发布至 rc） | 声明范围内；`0.4.0-rc.1` 已完成静态契约核对并补齐接口差异，尚未隔离实例实测 |
+| `0.5.0` 及以后 | 不在声明范围，端点签名可能变动 |
 
-安装时按 `package.json` 的 `engines.dsh`（`>=0.2.2-rc.1 <0.4.0-0`）核对 DSH 版本，预发布同样纳入匹配；各 DSH 版本对 Node.js 的要求以 DSH 自身声明为准。
+安装时按 `package.json` 的 `engines.dsh`（`>=0.2.2-rc.1 <0.5.0-0`）核对 DSH 版本，预发布同样纳入匹配；各 DSH 版本对 Node.js 的要求以 DSH 自身声明为准。
 
 会话行首的未读绿灯依赖 DSH 的 `sessionStatus/follow` / `sessionStatus/mark`（0.2.3 起提供）；0.2.2 没有该接口，改为页面内本地判定，只覆盖页面打开期间看到的运行结束，刷新或关页后不保留。
 
 ## 技术栈
 
-Node.js 24+ · DeepSeek Harness `0.2.2` ~ `0.3` · Cordis 插件 · 原生 JavaScript
+Node.js 24+ · DeepSeek Harness `0.2.2` ~ `0.4` · Cordis 插件 · 原生 JavaScript
 （无构建）· markdown-it
 
 移动页是单页原生 JS 应用，不加载官方前端、不走打包器；运行时没有额外依赖，
@@ -154,7 +155,7 @@ dsh-web-mobile-pmsfh/
 | --- | --- |
 | `session/list`/`session/create`/`session/prompt`/`session/cancel` | 列表、创建、发消息、停止 |
 | `session/selectModel` / `session/modelCatalog` | 模型与推理等级选择 |
-| `session/page` / `session/follow` | 历史分页与实时日志流 |
+| `session/events` / `session/follow` | 历史分页与实时日志流 |
 | `workspace/create` / `workspace/rename` / `workspace/delete` | 工作区管理 |
 | `workspace/archiveSession` / `workspace/follow` | 会话归档与工作区基线流 |
 | `sessionStatus/follow` / `sessionStatus/mark` | 会话已读状态订阅与标已读（行首绿灯来源） |
@@ -164,6 +165,8 @@ dsh-web-mobile-pmsfh/
 | `fileUploads/upload` | 附件上传，返回凭证随下一条消息发送 |
 | `workspaceFiles/list` / `workspaceFiles/readBytes` | 工作区文件列表与下载 |
 | `$events/result` | 审批与问答应答 |
+
+0.4 起 `workspaceFiles/list` 与 `workspaceFiles/readBytes` 改用 `location` 绝对路径参数（旧版本用 `path`）；移动页先按 0.4 调用，遇到参数错误自动回退旧形态。
 
 这些是 DSH 内部接口，没有稳定承诺：校验服务不可用时返回 503，不放行；
 端点签名变动会导致相应功能不可用，需要等插件适配（见「兼容性」）。

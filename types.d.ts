@@ -247,6 +247,13 @@ export interface FileUploadResult {
 }
 
 /** workspaceFiles/list — files under the session-scoped workspace path. */
+export interface WorkspaceLocation {
+  /** Absolute path on the host (0.4+ requires this for list/readBytes); relative only with readBytes baseFile. */
+  path: string
+  hostId?: string
+  [key: string]: unknown
+}
+
 export interface WorkspaceFileEntry {
   name: string
   type: string

@@ -98,10 +98,10 @@ function installStubHost(config) {
     else if (u.endsWith('/api/commands/list')) value = config.commands || []
     else if (u.endsWith('/api/commands/execute')) value = config.executeError ? { commandId: 'cmd-1', result: { kind: 'error', text: '执行被拒绝' } } : { commandId: 'cmd-1', result: { kind: 'success', text: 'ok' } }
     else if (u.endsWith('/api/session/state')) value = { cursor: 0, active: true, running: false, queue: null, pendingInput: [] }
-    // #47: session.page 分页桩——config.pageAll 是全量 records、config.pageCursor
+    // #47: session/events 分页桩——config.pageAll 是全量 records、config.pageCursor
     // 是快照切点；addInitScript 的 config 走 JSON 序列化，函数传不进页面，
     // 切片逻辑在页面内按 beforeSeq 完成（每页 20 条，返回 beforeSeq 之前的一段）。
-    else if (u.endsWith('/api/session/page')) {
+    else if (u.endsWith('/api/session/events')) {
       let beforeSeq = null
       try {
         const body = JSON.parse(init.body || '{}')
@@ -820,7 +820,7 @@ async function runPerfCase(browser, base) {
   // 2000 条消息的长会话：与 issue 基线同构（纯 assistant 消息 + markdown）。
   const bigRecords = []
   for (let i = 1; i <= 2000; i++) bigRecords.push(makeMessageRecord(i))
-  // 380 条会话：快照给尾部 20 条，session.page 按请求的 beforeSeq 切更早的 20 条。
+  // 380 条会话：快照给尾部 20 条，session/events 按请求的 beforeSeq 切更早的 20 条。
   const pagerRecords = []
   for (let i = 1; i <= 380; i++) pagerRecords.push(makeMessageRecord(i))
   const pagerTail = pagerRecords.slice(360)

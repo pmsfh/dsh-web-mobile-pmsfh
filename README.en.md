@@ -14,7 +14,7 @@ official code.
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![topic](https://img.shields.io/badge/topic-dsh--plugin-amber)](https://github.com/topics/dsh-plugin)
 [![npm](https://img.shields.io/npm/v/dsh-web-mobile-pmsfh.svg)](https://www.npmjs.com/package/dsh-web-mobile-pmsfh)
-[![dsh](https://img.shields.io/badge/dsh-0.2.2%20~%200.3-5B6EF5)](https://github.com/deepseek-ai/deepseek-harness)
+[![dsh](https://img.shields.io/badge/dsh-0.2.2%20~%200.4-5B6EF5)](https://github.com/deepseek-ai/deepseek-harness)
 
 ## Features
 
@@ -88,8 +88,8 @@ official code.
 
 ## Quick Start
 
-Requirements: DSH `0.2.2` through `0.3`, prereleases included (see
-Compatibility); DSH 0.3 itself requires Node.js 26.13.1 or later, while the
+Requirements: DSH `0.2.2` through `0.4`, prereleases included (see
+Compatibility); DSH 0.3 / 0.4 itself requires Node.js 26.13.1 or later, while the
 plugin requires Node.js 24 or later; pnpm is needed for the `dsh plugin` command —
 enable it through corepack or install it globally:
 
@@ -150,10 +150,11 @@ the page is closed and reopened.
 | `0.2.2` line (`0.2.2-rc.1` through `0.2.2`) | Supported; tested on `rc.1`, `rc.2`, `rc.3`, `rc.4`, `rc.5` |
 | `0.2.3` line (alpha prereleases through the final release) | Inside the declared range; `0.2.3-alpha.3` tested, with the login gate now admitted by DSH's route authentication; earlier alphas and the final release are untested and get retested once released |
 | `0.3` line (alpha prereleases through rc) | Inside the declared range; `0.3.0-rc.1` and `0.3.0-rc.2` passed a real temporary-instance test; later 0.3.x releases are untested individually |
-| `0.4.0` and later | Outside the declared range; endpoint signatures may change |
+| `0.4` line (alpha prereleases through rc) | Inside the declared range; `0.4.0-rc.1` passed a static contract review with the endpoint differences adapted; not yet tested on a temporary instance |
+| `0.5.0` and later | Outside the declared range; endpoint signatures may change |
 
 At install time the DSH version is checked against `engines.dsh` in
-`package.json` (`>=0.2.2-rc.1 <0.4.0-0`), prereleases included; each DSH
+`package.json` (`>=0.2.2-rc.1 <0.5.0-0`), prereleases included; each DSH
 release carries its own Node.js requirement in DSH's own manifest.
 
 The row green dot for unread completions relies on DSH's
@@ -164,7 +165,7 @@ reload or a closed page.
 
 ## Tech Stack
 
-Node.js 24+ · DeepSeek Harness `0.2.2` ~ `0.3` · Cordis plugin · vanilla
+Node.js 24+ · DeepSeek Harness `0.2.2` ~ `0.4` · Cordis plugin · vanilla
 JavaScript (no build) · markdown-it
 
 The mobile page is a single-page vanilla JS app; it does not load the official
@@ -242,7 +243,7 @@ ride the mux connection; the rest are unary RPC):
 | --- | --- |
 | `session/list`/`session/create`/`session/prompt`/`session/cancel` | List/create/prompt/stop |
 | `session/selectModel` / `session/modelCatalog` | Model and reasoning level |
-| `session/page` / `session/follow` | Paginated history and the live journal stream |
+| `session/events` / `session/follow` | Paginated history and the live journal stream |
 | `workspace/create` / `workspace/rename` / `workspace/delete` | Workspace management |
 | `workspace/archiveSession` / `workspace/follow` | Archive sessions; workspace baseline stream |
 | `sessionStatus/follow` / `sessionStatus/mark` | Session reading state stream and read marks (source of the row green dot) |
@@ -252,6 +253,8 @@ ride the mux connection; the rest are unary RPC):
 | `fileUploads/upload` | Attachment upload; the receipt is sent with the next message |
 | `workspaceFiles/list` / `workspaceFiles/readBytes` | Workspace file list and download |
 | `$events/result` | Approval and question answers |
+
+Starting with 0.4, `workspaceFiles/list` and `workspaceFiles/readBytes` take a `location` absolute-path argument (older versions use `path`); the mobile page calls the 0.4 form first and falls back to the old shape on an argument error.
 
 These are DSH-internal endpoints with no stability promise: when the check
 service is unavailable, the plugin returns 503 and does not let the request

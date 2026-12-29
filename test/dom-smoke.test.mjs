@@ -128,7 +128,7 @@ function createApp(opts = {}) {
           ok: true,
           status: 200,
           headers: { get: () => null },
-          json: async () => ({ result: { ok: false, error: { message: out.__error } } }),
+          json: async () => ({ result: { ok: false, error: typeof out.__error === 'string' ? { message: out.__error } : out.__error } }),
         }
       }
       value = out
@@ -681,7 +681,7 @@ test('archiving the open session replaces the loaded conversation with the archi
 
 test('a failed "load older" toasts, restores the button and stays retryable', async (t) => {
   let pageCalls = 0
-  const app = createApp({ rpc: { '/api/session/page': () => { pageCalls++; return { __error: 'boom' } } } })
+  const app = createApp({ rpc: { '/api/session/events': () => { pageCalls++; return { __error: 'boom' } } } })
   t.after(() => app.dom.window.close())
   await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
   await openChat(app)
@@ -827,7 +827,7 @@ test('a tail window shorter than the screen keeps folding until the history scro
 })
 
 test('a backlog with nothing visible is folded to the end on first paint so older pages stay reachable', async (t) => {
-  const app = createApp({ rpc: { '/api/session/page': () => ({ records: msgRecords(1, 4), hasMore: false }) } })
+  const app = createApp({ rpc: { '/api/session/events': () => ({ records: msgRecords(1, 4), hasMore: false }) } })
   t.after(() => app.dom.window.close())
   await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
   await openChat(app)
@@ -888,7 +888,7 @@ test('loading older prepends the fetched page without rebuilding the tree', asyn
   const bodies = []
   const app = createApp({
     rpc: {
-      '/api/session/page': (body) => {
+      '/api/session/events': (body) => {
         bodies.push(body)
         return { records: msgRecords(9, 6), hasMore: false }
       },
@@ -924,7 +924,7 @@ test('loading older prepends the fetched page without rebuilding the tree', asyn
 test('loading older under an empty note keeps the prepend working and drops the note', async (t) => {
   const T0 = 1700000000000
   const injected = (seq) => ({ event: { seq, type: 'user/message', time: T0, data: { source: { kind: 'plugin' }, content: 'injected context' } } })
-  const app = createApp({ rpc: { '/api/session/page': () => ({ records: msgRecords(1, 4), hasMore: false }) } })
+  const app = createApp({ rpc: { '/api/session/events': () => ({ records: msgRecords(1, 4), hasMore: false }) } })
   t.after(() => app.dom.window.close())
   await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
   await openChat(app)
@@ -959,7 +959,7 @@ test('replaying older history never touches the live tail state', async (t) => {
     { event: { seq: 7, type: 'assistant/message', time: T0, data: { turn: 2, step: 1, message: { content: [{ type: 'text', text: 'old reply 2' }] } } } },
     { event: { seq: 8, type: 'turn/end', time: T0, data: {} } },
   ]
-  const app = createApp({ rpc: { '/api/session/page': () => ({ records: older, hasMore: false }) } })
+  const app = createApp({ rpc: { '/api/session/events': () => ({ records: older, hasMore: false }) } })
   t.after(() => app.dom.window.close())
   await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
   await openChat(app)
@@ -4799,7 +4799,7 @@ test('a fetched page that starts with an assistant message still drops the empty
     { event: { seq: 3, type: 'assistant/message', time: T0, data: { turn: 1, step: 1, message: { content: [{ type: 'text', text: 'a1' }] } } } },
     { event: { seq: 4, type: 'assistant/message', time: T0, data: { turn: 1, step: 2, message: { content: [{ type: 'text', text: 'a2' }] } } } },
   ]
-  const app = createApp({ rpc: { '/api/session/page': () => ({ records: pageRecords, hasMore: false }) } })
+  const app = createApp({ rpc: { '/api/session/events': () => ({ records: pageRecords, hasMore: false }) } })
   t.after(() => app.dom.window.close())
   await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
   await openChat(app)
@@ -5964,5 +5964,67 @@ test('the header stays quiet on first load and only says Connecting after the fi
   await waitFor(() => conn().hidden === false)
   assert.match(conn().className, /\bwait\b/)
   assert.equal(conn().textContent, 'Connecting', 'never connected yet, so it is Connecting rather than Reconnecting')
+  assert.deepEqual(app.errors, [])
+})
+
+// ── workspaceFiles：0.4 的 location 绝对路径 + 旧宿主 path 回退 ──
+test('the file panel sends the DSH 0.4 location paths on a new host', async (t) => {
+  const seen = []
+  const sessions = SESSIONS.map((s) => (s.sessionId === 's1' ? { ...s, cwd: '/w9/proj' } : s))
+  const app = createApp({ sessions, rpc: {
+    'workspaceFiles/list': (body) => {
+      seen.push(body.payload.args)
+      return { entries: [{ name: 'a.txt', type: 'file' }] }
+    },
+    'workspaceFiles/readBytes': (body) => {
+      seen.push(body.payload.args)
+      return { data: btoa('hello file') }
+    },
+  } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  emitSnapshot(app, [])
+  await waitFor(() => app.document.querySelector('.c-attach'))
+  app.document.querySelector('.c-attach').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('Download')).click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  assert.equal(app.document.querySelector('.sheet .sheet-item').textContent, 'a.txt')
+  app.document.querySelector('.sheet .sheet-item').click()
+  await waitFor(() => seen.length === 2)
+  assert.deepEqual(seen[0], { workspaceFileScopeId: 's1', location: { path: '/w9/proj' } })
+  assert.deepEqual(seen[1], { workspaceFileScopeId: 's1', location: { path: '/w9/proj/a.txt' }, options: {} })
+  assert.deepEqual(app.errors, [])
+})
+
+test('the file panel falls back to the legacy path shape on old hosts', async (t) => {
+  const seen = []
+  const app = createApp({ rpc: {
+    'workspaceFiles/list': (body) => {
+      const args = body.payload.args
+      seen.push(args)
+      if (args.location) return { __error: { message: 'args invalid', code: 'gateway/arguments-invalid' } }
+      return { entries: [{ name: 'a.txt', type: 'file' }] }
+    },
+    'workspaceFiles/readBytes': (body) => {
+      seen.push(body.payload.args)
+      return { data: btoa('legacy') }
+    },
+  } })
+  t.after(() => app.dom.window.close())
+  await openChat(app)
+  emitSnapshot(app, [])
+  await waitFor(() => app.document.querySelector('.c-attach'))
+  app.document.querySelector('.c-attach').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('Download')).click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  assert.equal(app.document.querySelector('.sheet .sheet-item').textContent, 'a.txt')
+  app.document.querySelector('.sheet .sheet-item').click()
+  await waitFor(() => seen.length === 3)
+  assert.deepEqual(seen[0], { workspaceFileScopeId: 's1', location: { path: '/w1' } }, 'first try uses the 0.4 location shape')
+  assert.deepEqual(seen[1], { workspaceFileScopeId: 's1', path: '.' }, 'an arguments error falls back to the legacy list shape')
+  assert.deepEqual(seen[2], { workspaceFileScopeId: 's1', path: 'a.txt', options: {} }, 'the download then keeps the legacy shape')
   assert.deepEqual(app.errors, [])
 })

@@ -569,7 +569,7 @@
       'session.prompt': ['session/prompt', wrapReq],
       'session.cancel': ['session/cancel', wrapReq],
       'session.selectModel': ['session/selectModel', wrapReq],
-      'session.page': ['session/page', wrapReq],
+      'session.events': ['session/events', wrapReq],
       'session.state': ['session/state', wrapReq],
       'workspace.create': ['workspace/create', wrapReq],
       'workspace.rename': ['workspace/rename', wrapReq],
@@ -4159,7 +4159,7 @@
     chat.loadingOlder = true
     var me = chat // 迟到的分页响应只许写回发起它的会话
     if (chat.olderBtn) chat.olderBtn.textContent = T.loading
-    Rpc.rpc('session.page', {
+    Rpc.rpc('session.events', {
       address: { kind: 'session', sessionId: chat.id },
       throughSeq: chat.cursor,
       beforeSeq: chat.baseSeq,
@@ -4987,6 +4987,66 @@
     inp.click()
   }
 
+  // ── workspaceFiles: 0.4 的 location 绝对路径形态，旧宿主回退 path ──
+  /** @type {'auto' | 'location' | 'legacy'} */
+  var wsFilesMode = 'auto'
+  /** 会话的绝对根目录：优先 session.list 的 cwd，退回所在工作区 path。 @param {string} id @returns {string} */
+  function sessionRootPath(id) {
+    var s = state.byId[id]
+    if (s && typeof s.cwd === 'string' && s.cwd) return s.cwd
+    var wid = state.memberOf[id] || state.createdHere[id]
+    for (var i = 0; i < state.workspaces.length; i++) {
+      var w = state.workspaces[i]
+      if (!w || typeof w.path !== 'string' || !w.path) continue
+      if ((wid && w.workspaceId === wid) || (!wid && Array.isArray(w.sessionIds) && w.sessionIds.indexOf(id) >= 0)) return w.path
+    }
+    return ''
+  }
+  /** 拼绝对路径（保留根目录自带的路径分隔符风格）。 @param {string} root @param {string} name @returns {string} */
+  function joinRootPath(root, name) {
+    if (!root || !name) return root || name || ''
+    var win = root.indexOf('\\') >= 0 && root.indexOf('/') < 0
+    var sep = win ? '\\' : '/'
+    var base = root
+    while (base.length > 1 && (base.slice(-1) === '/' || base.slice(-1) === '\\')) base = base.slice(0, -1)
+    if (base === '/' || base === '\\') return base + name
+    return base + sep + name
+  }
+  /** 网关参数错误码：新版参数落到旧宿主时会回 arguments-invalid，反向亦然。 @param {any} e @returns {boolean} */
+  function isWsFilesArgError(e) {
+    var code = e && e.code
+    return code === 'gateway/arguments-invalid' || code === 'gateway/input-invalid' || code === 'gateway/bad-request'
+  }
+  /** 列工作区文件：0.4 用 location 绝对路径；旧宿主回退 path '.'。 @param {string} sessionId @returns {Promise<WorkspaceFilesListResult>} */
+  function listWorkspaceFiles(sessionId) {
+    var root = sessionRootPath(sessionId)
+    var legacyArgs = { workspaceFileScopeId: sessionId, path: '.' }
+    if (wsFilesMode === 'legacy' || !root) {
+      return Rpc.rpc('workspaceFiles/list', legacyArgs).then(function (/** @type {WorkspaceFilesListResult} */ v) {
+        if (wsFilesMode === 'auto') wsFilesMode = 'legacy'
+        return v
+      })
+    }
+    var newArgs = { workspaceFileScopeId: sessionId, location: { path: root } }
+    if (wsFilesMode === 'location') return Rpc.rpc('workspaceFiles/list', newArgs)
+    return Rpc.rpc('workspaceFiles/list', newArgs).then(function (/** @type {WorkspaceFilesListResult} */ v) {
+      wsFilesMode = 'location'
+      return v
+    }, function (e) {
+      if (!isWsFilesArgError(e)) throw e
+      wsFilesMode = 'legacy'
+      return Rpc.rpc('workspaceFiles/list', legacyArgs)
+    })
+  }
+  /** readBytes 参数：按已判定的宿主形态取 location 绝对路径或旧 path。 @param {string} sessionId @param {string} name @returns {Record<string, unknown>} */
+  function wsFilesReadArgs(sessionId, name) {
+    var root = sessionRootPath(sessionId)
+    if (wsFilesMode !== 'legacy' && root) {
+      return { workspaceFileScopeId: sessionId, location: { path: joinRootPath(root, name) }, options: {} }
+    }
+    return { workspaceFileScopeId: sessionId, path: name, options: {} }
+  }
+
   function openDownloadSheet(/** @type {any} */ sessionId) {
     // 先开一个 loading 面板：列表请求在弱网下可能等满 60 秒，用户点“下载”
     // 后不能只看到面板消失。回包只允许写回仍然属于这次请求的同一面板。
@@ -4996,7 +5056,7 @@
     var stillCurrent = function () {
       return !!sheet && sheet.isConnected && !!sheetEl && sheetEl.contains(sheet)
     }
-    Rpc.rpc('workspaceFiles/list', { workspaceFileScopeId: sessionId, path: '.' })
+    listWorkspaceFiles(sessionId)
       .then(function (/** @type {WorkspaceFilesListResult} */ v) {
         if (!stillCurrent()) return
         // 回包期间用户可能已经离开会话（#39-2）：文件面板只属于这次会话的上下文，
@@ -5049,7 +5109,7 @@
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         type: 'client-request', rpcId: Rpc.rpcId(), method: 'workspaceFiles/readBytes',
-        payload: { args: { workspaceFileScopeId: sessionId, path: name, options: {} } },
+        payload: { args: wsFilesReadArgs(sessionId, name) },
       }),
       signal: ctrl.signal,
     })

@@ -1726,6 +1726,33 @@ test('archiving a pinned session clears its pin (mutual exclusion)', async (t) =
   assert.deepEqual(app.errors, [])
 })
 
+test('a malformed archive response keeps the local archive set', async (t) => {
+  const responses = [{}, { archivedSessionIds: 'oops' }]
+  const app = createApp({ rpc: { '/api/workspace/archiveSession': () => responses.shift() } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  const archiveCalls = () => app.calls.filter((c) => c.path.endsWith('/api/workspace/archiveSession'))
+  const archiveBeta = async () => {
+    const row = [...app.document.querySelectorAll('.srow')].find((node) => node.querySelector('.t').textContent === 'Beta')
+    row.querySelector('.go').click()
+    await waitFor(() => app.document.querySelector('.sheet-title'))
+    ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((node) => node.textContent.includes('Archive this session')).click()
+    await waitFor(() => app.document.querySelector('.cs-confirm'))
+    const before = archiveCalls().length
+    app.document.querySelector('.cs-confirm .btn-primary').click()
+    await waitFor(() => archiveCalls().length > before)
+  }
+  await archiveBeta()
+  await sleep(80)
+  assert.equal([...app.document.querySelectorAll('.srow')].some((r) => r.textContent.includes('Archived')), false, 'missing archivedSessionIds keeps the archive set')
+  assert.ok([...app.document.querySelectorAll('.srow')].some((r) => r.textContent.includes('Beta')), 'the session stays visible until the host confirms')
+  await archiveBeta()
+  await sleep(80)
+  assert.equal([...app.document.querySelectorAll('.srow')].some((r) => r.textContent.includes('Archived')), false, 'a non-array archivedSessionIds keeps the archive set')
+  assert.ok([...app.document.querySelectorAll('.srow')].some((r) => r.textContent.includes('Beta')), 'the second malformed response leaves the list unchanged')
+  assert.deepEqual(app.errors, [])
+})
+
 test('server archive updates prune stale pins and persist the cleanup', async (t) => {
   // s5 在启动基线里已归档：读档的置顶偏好先被清理陈旧项并落盘（只剩 s2）；
   // 随后服务端 archived 帧再归档 s2（另一台设备归档的），同样清理并落盘。
@@ -5395,6 +5422,33 @@ test('malformed workspace arrays do not erase the visible list', async (t) => {
   assert.deepEqual(app.errors, [])
 })
 
+test('a workspace remove frame without a workspace id leaves the list intact', async (t) => {
+  const app = createApp({ storage: { 'dsh-web-mobile-pmsfh:collapsed': JSON.stringify(['w1', 'ungrouped']) } })
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  const groupOf = (title) => {
+    const row = [...app.document.querySelectorAll('.srow')].find((r) => r.textContent.includes(title))
+    const group = row && row.closest('.ws-group')
+    return group ? group.querySelector('.ws-head').textContent.trim() : '(none)'
+  }
+  const heads = () => app.document.querySelectorAll('.ws-head').length
+  assert.equal(heads(), 3)
+  // 等启动时的去抖刷新落完，之后再出现 session/list 只能是坏帧触发的。
+  await sleep(700)
+  const listCalls = () => app.calls.filter((c) => c.path.endsWith('/api/session/list')).length
+  const before = listCalls()
+  app.ws.emit('ws', { type: 'remove' })
+  app.ws.emit('ws', { type: 'remove', workspaceId: '' })
+  app.ws.emit('ws', { type: 'remove', workspaceId: 42 })
+  await sleep(80)
+  assert.deepEqual(JSON.parse(app.window.localStorage.getItem('dsh-web-mobile-pmsfh:collapsed')), ['w1', 'ungrouped'], 'bad remove frames do not prune collapsed workspace keys')
+  await sleep(650)
+  assert.equal(listCalls(), before, 'bad remove frames are ignored without a list refresh')
+  assert.equal(heads(), 3, 'bad remove frames do not clear the workspace list')
+  assert.match(groupOf('Alpha'), /W One/, 'the session keeps its workspace group')
+  assert.deepEqual(app.errors, [])
+})
+
 test('a malformed session list response shows the error state instead of emptying the list', async (t) => {
   const app = createApp({ rpc: { '/api/session/list': () => ({ items: 'oops' }) } })
   t.after(() => app.dom.window.close())
@@ -5886,6 +5940,55 @@ test('an identical reconnect snapshot keeps the existing chat DOM', async (t) =>
   emitSnapshot(app, records, 's1', 11)
   await waitFor(() => app.document.querySelector('.msg.user') !== msgNode)
   assert.notEqual(app.document.querySelector('.chat'), chatNode, 'a different snapshot still rebuilds')
+  assert.deepEqual(app.errors, [])
+})
+
+test('a same-snapshot reconnect refreshes the model seat when projections change', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  const records = [{
+    event: {
+      seq: 1, type: 'user/message', time: Date.now(),
+      data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'hi' }] },
+    },
+  }]
+  const frame = (model) => ({
+    type: 'snapshot', header: { running: false }, cursor: 10, hasMore: false,
+    projections: { values: { modelSelection: { next: { provider: 'p', model } } } },
+    records,
+  })
+  app.ws.emit('sf-s1', frame('m1'))
+  await waitFor(() => app.document.querySelector('.hd .hd-model') && app.document.querySelector('.hd .hd-model').textContent === 'm1')
+  await waitFor(() => app.calls.some((c) => c.path.endsWith('/api/session/modelCatalog')))
+  await sleep(40)
+  const chatNode = app.document.querySelector('.chat')
+  app.ws.emit('sf-s1', frame('m2'))
+  await sleep(60)
+  assert.equal(app.document.querySelector('.chat'), chatNode, 'same snapshot still avoids a full rebuild')
+  assert.equal(app.document.querySelector('.hd .hd-model').textContent, 'm2', 'the seat follows the new projection')
+  assert.deepEqual(app.errors, [])
+})
+
+test('a same-snapshot reconnect repaints the composer when header running changes', async (t) => {
+  const app = createApp()
+  t.after(() => app.dom.window.close())
+  await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+  await openChat(app)
+  const frame = (running) => ({
+    type: 'snapshot', header: { running }, cursor: 10, hasMore: false,
+    projections: { values: {} }, records: [],
+  })
+  app.ws.emit('sf-s1', frame(false))
+  await waitFor(() => app.document.querySelector('.c-send') && !app.document.querySelector('.c-send.stopping'))
+  await waitFor(() => app.calls.some((c) => c.path.endsWith('/api/commands/list')))
+  await sleep(40)
+  const chatNode = app.document.querySelector('.chat')
+  app.ws.emit('sf-s1', frame(true))
+  await sleep(60)
+  assert.equal(app.document.querySelector('.chat'), chatNode, 'same snapshot still avoids a full rebuild')
+  assert.ok(app.document.querySelector('.c-send.stopping'), 'the stop button follows the changed running header')
   assert.deepEqual(app.errors, [])
 })
 

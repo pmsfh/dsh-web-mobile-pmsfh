@@ -1018,14 +1018,16 @@
         chat.baseSeq = first && typeof first.seq === 'number' ? first.seq : null
       }
       var headerRunning = runningOfHeader(v.header)
-      if (headerRunning !== undefined) chat.running = headerRunning
+      if (headerRunning !== undefined) applyChatRunning(headerRunning)
       // 重连收到同一份尾部快照（同一游标、同一窗口）时不重画整棵树，
-      // 避免每次重连整页闪一下；实时状态仍照常校正。
+      // 避免每次重连整页闪一下；实时状态仍照常校正（模型席位与运行态
+      // 可能仅凭 projections / header 变化，跳过重建时也要刷新）。
       if (chat.box && chat.renderedSnapshotKey === snapKey) {
         if (state.titles[sid]) {
           var h1 = document.querySelector('.hd h1')
           if (h1) h1.textContent = state.titles[sid]
         }
+        paintModelSeat()
         refreshChatRunning(sid)
         return
       }
@@ -1173,6 +1175,8 @@
       rebuildMemberOf(); pruneCollapsedWorkspaces(); scheduleRefresh(true); return
     }
     if (v.type === 'remove') {
+      // 缺 workspaceId / 空串 / 非字符串是坏帧，忽略而不是动整个列表。
+      if (typeof v.workspaceId !== 'string' || !v.workspaceId) return
       state.workspaces = state.workspaces.filter(function (x) { return x.workspaceId !== v.workspaceId })
       rebuildMemberOf(); pruneCollapsedWorkspaces(); scheduleRefresh(true); return
     }
@@ -2580,7 +2584,9 @@
   /** @param {any} id @param {{ silent?: boolean }} [opts] silent：孤儿清理不弹「已归档」（#38-3） */
   function archiveSessionNow(/** @type {any} */ id, opts) {
     Rpc.rpc('workspace.archiveSession', { sessionId: id }).then(function (v) {
-      var ids = (v && v.archivedSessionIds) || []
+      // 回包缺 archivedSessionIds 或非数组是坏回包：保留本地归档集，不清掉已知归档。
+      if (!v || !Array.isArray(v.archivedSessionIds)) return
+      var ids = v.archivedSessionIds
       state.archived = Object.create(null)
       for (var i = 0; i < ids.length; i++) state.archived[ids[i]] = true
       // 与归档互斥：被归档的会话不再出现在列表里，置顶偏好不留陈旧项

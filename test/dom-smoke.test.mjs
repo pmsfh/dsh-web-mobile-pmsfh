@@ -3326,6 +3326,31 @@ test('the folder picker keeps its confirm button at the bottom of the scrolling 
 
 // ── 失败反馈小修包（PR-B：S13/S17/S18/O6/O7/O8） ─────────────────
 
+test('a 401 inside a session returns to login with the session hash in next', async (t) => {
+  const app = createApp({ rpc: {
+    'workspaceFiles/list': () => ({ entries: [{ name: 'a.txt', type: 'file' }] }),
+    'workspaceFiles/readBytes': () => ({ __status: 401 }),
+  } })
+  t.after(() => app.dom.window.close())
+  await openChat(app)
+  emitSnapshot(app, [])
+  await waitFor(() => app.document.querySelector('.c-attach'))
+  app.document.querySelector('.c-attach').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('Download')).click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  const realEncode = app.window.encodeURIComponent
+  const targets = []
+  app.window.encodeURIComponent = (value) => {
+    if (typeof value === 'string' && value.startsWith('/dsh-web-mobile-pmsfh/')) targets.push(value)
+    return realEncode(value)
+  }
+  t.after(() => { app.window.encodeURIComponent = realEncode })
+  app.document.querySelector('.sheet .sheet-item').click()
+  await waitFor(() => targets.length > 0)
+  assert.deepEqual(targets, ['/dsh-web-mobile-pmsfh/#/s/s1'], 'an expired session login keeps the current session deep link')
+})
+
 test('sign-out asks for confirmation before sending the logout request', async (t) => {
   const app = createApp()
   t.after(() => app.dom.window.close())
@@ -3717,6 +3742,38 @@ test('a non-empty custom answer unlocks submit on optioned questions', async (t)
   const answer = app.calls.find((c) => c.path.includes('$events/result'))
   assert.deepEqual(answer.body.payload.args.outcome.value.answers[0].selected, [])
   assert.equal(answer.body.payload.args.outcome.value.answers[0].custom, 'boot from the rescue image')
+  assert.deepEqual(app.errors, [])
+})
+
+test('an oversized workspace file is marked and blocked before any read', async (t) => {
+  const LIMIT = 8 * 1024 * 1024
+  const app = createApp({ rpc: {
+    'workspaceFiles/list': () => ({ entries: [
+      { name: 'ok.txt', type: 'file', size: 1024 },
+      { name: 'edge.bin', type: 'file', size: LIMIT },
+      { name: 'huge.bin', type: 'file', size: LIMIT + 1 },
+    ] }),
+    'workspaceFiles/readBytes': () => ({ data: btoa('x') }),
+  } })
+  t.after(() => app.dom.window.close())
+  await openChat(app)
+  emitSnapshot(app, [])
+  await waitFor(() => app.document.querySelector('.c-attach'))
+  app.document.querySelector('.c-attach').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('Download')).click()
+  await waitFor(() => app.document.querySelectorAll('.sheet .sheet-item').length === 3)
+  const items = [...app.document.querySelectorAll('.sheet .sheet-item')]
+  const item = (name) => items.find((b) => b.textContent.includes(name))
+  assert.equal(item('ok.txt').textContent.includes('Over 8 MB'), false, 'a small file carries no limit tag')
+  assert.equal(item('edge.bin').textContent.includes('Over 8 MB'), false, 'a file exactly at the 8 MB limit is allowed')
+  assert.match(item('huge.bin').textContent, /Over 8 MB/, 'an oversized file is marked in the list')
+  const toasts = watchToasts(app)
+  item('huge.bin').click()
+  await waitFor(() => toasts.length > 0)
+  assert.equal(toasts[0], 'File too large to download (8 MB limit)', 'clicking the oversized file explains the limit')
+  assert.equal(app.calls.filter((c) => c.path.endsWith('/api/workspaceFiles/readBytes')).length, 0, 'no full read starts for an oversized file')
+  assert.ok(app.document.querySelector('.sheet'), 'the file list stays open after the blocked click')
   assert.deepEqual(app.errors, [])
 })
 

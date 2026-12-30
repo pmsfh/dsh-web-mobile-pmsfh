@@ -171,6 +171,7 @@
       uploadFail: '上传失败',
       attachHint: '附件将随下一条消息发送',
       fileTooBig: '文件过大（上限 8 MB）',
+      fileTooBigTag: '超过 8 MB',
       detach: '移除',
       logout: '退出登录',
       logoutTitle: '退出登录？',
@@ -181,6 +182,7 @@
       composer: '输入区',
       downloadFail: '下载失败',
       downloadStart: '开始下载',
+      downloadTooBig: '文件过大，暂不支持下载（上限 8 MB）',
       noFiles: '工作区没有可下载的文件',
       modelLoading: '模型加载中…',
       modelFail: '模型列表不可用',
@@ -358,6 +360,7 @@
       uploadFail: 'Upload failed',
       attachHint: 'Attachments are sent with your next message',
       fileTooBig: 'File too large (8 MB limit)',
+      fileTooBigTag: 'Over 8 MB',
       detach: 'Remove',
       logout: 'Sign out',
       logoutTitle: 'Sign out?',
@@ -368,6 +371,7 @@
       composer: 'Composer',
       downloadFail: 'Download failed',
       downloadStart: 'Download started',
+      downloadTooBig: 'File too large to download (8 MB limit)',
       noFiles: 'No downloadable files in the workspace',
       modelLoading: 'Loading models…',
       modelFail: 'Model list unavailable',
@@ -1624,7 +1628,8 @@
   function gotoLogin() {
     if (authRedirecting) return
     authRedirecting = true
-    var next = location.pathname || '/dsh-web-mobile-pmsfh/'
+    // hash 里的会话深链也要带回登录门，登录后回到原会话而不是列表。
+    var next = (location.pathname || '/dsh-web-mobile-pmsfh/') + (location.hash || '')
     location.href = '/auth/login?next=' + encodeURIComponent(next)
   }
   function checkAuth() {
@@ -4954,7 +4959,8 @@
   // 0.2.2 官方接口：fileUploads/upload 把文件作为聊天附件暂存，receiptId 随
   // 下一条 prompt 的 content file-part 发送；workspaceFiles/list|readBytes
   // 读取工作区文件（scope = 当前会话 id，path 相对工作区根，'' 为根）。
-  var MAX_ATTACH_BYTES = 8 * 1024 * 1024
+  // 上传与下载共用同一条单文件上限，避免移动端一次把大文件全量读进内存。
+  var MAX_FILE_BYTES = 8 * 1024 * 1024
 
   function attachList(/** @type {any} */ sessionId) {
     var m = state.attachments
@@ -5048,7 +5054,7 @@
       /** @type {any} */
       var f = inp.files && inp.files[0]
       if (!f) return
-      if (f.size > MAX_ATTACH_BYTES) { toast(T.fileTooBig); return }
+      if (f.size > MAX_FILE_BYTES) { toast(T.fileTooBig); return }
       // 上传最长可等 300 秒，转瞬即逝的 toast 撑不住这么长的窗口：
       // 在附件行放一个上传中的占位 chip，成功替换为正式附件、失败移除。
       state.uploads[sessionId] = { name: f.name }
@@ -5156,11 +5162,17 @@
         if (!files.length) { sheet.appendChild(el('div', 'sheet-empty', T.noFiles)); return }
         for (var i = 0; i < files.length; i++) {
           (function (f) {
+            var tooBig = typeof f.size === 'number' && Number.isFinite(f.size) && f.size > MAX_FILE_BYTES
             var it = el('button', 'sheet-item', asString(f.name))
-            it.addEventListener('click', function () {
-              closeSheet()
-              downloadFile(sessionId, f.name)
-            })
+            if (tooBig) {
+              it.appendChild(el('span', 'sheet-note-inline', ' ' + T.fileTooBigTag))
+              it.addEventListener('click', function () { toast(T.downloadTooBig) })
+            } else {
+              it.addEventListener('click', function () {
+                closeSheet()
+                downloadFile(sessionId, f.name)
+              })
+            }
             sheet.appendChild(it)
           })(files[i])
         }

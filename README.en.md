@@ -334,6 +334,10 @@ plugin adapts (see Compatibility).
   aborts that turn, so it must be started again
 - Attachments use the official conversation attachment channel and are not
   written to the workspace; workspace files are read-only
+- Attachment uploads and workspace file downloads share an 8 MB per-file cap;
+  oversized attachments are refused with a notice, and oversized workspace files
+  with a reported size are marked in the list and do not start a download when
+  tapped
 - While a turn is running the send button becomes Stop; the next message waits
   until the turn ends, and the page does not show queue depth
 - The plugin consumes DSH-internal endpoints with no stability promise: an

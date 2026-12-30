@@ -864,12 +864,13 @@ test('scrolling near the top folds a backlog batch and keeps the viewport anchor
     projections: { values: {} },
     records: msgRecords(1, 400),
   })
-  await waitFor(() => app.document.querySelectorAll('.msg').length === 200)
+  // 每批 100 条都是整段重渲染；全量并行时这里实测从 ~0.6s 拖到 2.3s，默认 2s 会偶发超时。
+  await waitFor(() => app.document.querySelectorAll('.msg').length === 200, 5000)
   assert.equal(app.document.querySelector('.older'), null, 'the backlog owns the top edge first')
   await sleep(200) // scrollBottom 的程序滚动窗口过期后再触发手势
   state.top = 300
   app.document.querySelector('.chat').dispatchEvent(scrollEvt(app))
-  await waitFor(() => app.document.querySelectorAll('.msg').length === 300)
+  await waitFor(() => app.document.querySelectorAll('.msg').length === 300, 5000)
   assert.equal(state.top, 300 + 100 * 50, 'scrollTop compensates for the folded batch')
   // 视口锚定：补 fold 之前的首条（u201，窗口起点）在补完后仍紧贴折叠点下方。
   const msgs1 = [...app.document.querySelectorAll('.msg')]
@@ -877,7 +878,7 @@ test('scrolling near the top folds a backlog batch and keeps the viewport anchor
   await sleep(220) // 第一批补偿也走程序滚动，等它的忽略窗口过期
   state.top = 200
   app.document.querySelector('.chat').dispatchEvent(scrollEvt(app))
-  await waitFor(() => app.document.querySelectorAll('.msg').length === 400)
+  await waitFor(() => app.document.querySelectorAll('.msg').length === 400, 5000)
   assert.equal(state.top, 200 + 100 * 50, 'the second batch compensates the same way')
   assert.equal(app.document.querySelectorAll('.tsep').length, 0, 'continuous timestamps never drop anchors mid-batch')
   // 积压清完（foldStart=0）且 hasMore → 按钮从这里开始接管。

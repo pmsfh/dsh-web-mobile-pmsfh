@@ -153,6 +153,9 @@ function createApp(opts = {}) {
   }
   const WS = makeWebSocketClass()
   window.WebSocket = WS
+  // 宿主按检测到的门禁给 <html data-gate> 打标（见 lib/gates.js）；这里默认按
+  // 现用的 auth-gate 测，传 opts.gate 覆盖（null 或 'unknown' 测隐藏退出入口）。
+  if (opts.gate !== null) window.document.documentElement.setAttribute('data-gate', opts.gate === undefined ? 'auth-gate' : String(opts.gate))
   for (const [key, value] of Object.entries(opts.storage || {})) window.localStorage.setItem(key, value)
   // jsdom 默认不取外链样式表：把真实 app.css 内联进去，getComputedStyle 才有东西可读。
   // opts.css === false 时不内联：测样式表未就绪、app.js 读不到基准的那条路径。
@@ -3386,8 +3389,71 @@ test('sign-out asks for confirmation before sending the logout request', async (
   assert.equal(logouts[0].init.method, 'POST')
   assert.equal(logouts[0].init.credentials, 'same-origin')
   assert.equal(logouts[0].init.redirect, 'manual')
-  // jsdom 对同地址的 location.replace 静默忽略，整页导航本身留给真实浏览器 e2e 验。
+  // jsdom 对同地址的 location.replace 静默忽略，整页浏览器导航留给真实浏览器 e2e 验。
   assert.deepEqual(app.errors, [])
+})
+
+test('sign-out is hidden when the host detected no supported gate', async (t) => {
+  for (const gate of [null, 'unknown-gate']) {
+    const app = createApp({ gate })
+    t.after(() => app.dom.window.close())
+    await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+    app.document.querySelector('.hd button[aria-label="Settings"]').click()
+    await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+    const items = [...app.document.querySelectorAll('.sheet .sheet-item')]
+    assert.equal(items.length, 2, `${gate}: font and language only`)
+    assert.equal(items.some((b) => b.textContent.includes('Sign out')), false, `${gate}: no sign-out row`)
+    assert.equal(app.document.querySelector('.sheet .sheet-item.danger'), null)
+    assert.deepEqual(app.errors, [])
+  }
+})
+
+// 每家门禁的登出接口：确认后 POST 到各自路径，方法、凭据与重定向语义一致。
+const LOGOUT_CASES = [
+  ['dsh-login', '/api/auth/logout'],
+  ['web-startup-auth', '/api/auth/logout'],
+  ['dsh-remote', '/auth/logout'],
+  ['auth-gateway', '/login/logout'],
+  ['frontgate', '/__gate/logout'],
+  ['webui-auth', '/dsh-webui-auth/logout'],
+]
+for (const [gate, endpoint] of LOGOUT_CASES) {
+  test(`sign-out uses the ${gate} endpoint`, async (t) => {
+    const app = createApp({ gate })
+    t.after(() => app.dom.window.close())
+    await waitFor(() => app.document.querySelectorAll('.srow').length === 3)
+    const real = app.window.fetch.bind(app.window)
+    const logouts = []
+    app.window.fetch = (url, init = {}) => {
+      if (String(url) === endpoint) logouts.push({ url: String(url), init })
+      return real(url, init)
+    }
+    app.document.querySelector('.hd button[aria-label="Settings"]').click()
+    await waitFor(() => app.document.querySelector('.sheet .sheet-item.danger'))
+    app.document.querySelector('.sheet .sheet-item.danger').click()
+    await waitFor(() => app.document.querySelector('.cs-confirm'))
+    app.document.querySelector('.cs-confirm .btn-primary').click()
+    await waitFor(() => logouts.length === 1)
+    assert.equal(logouts[0].init.method, 'POST')
+    assert.equal(logouts[0].init.credentials, 'same-origin')
+    assert.equal(logouts[0].init.redirect, 'manual')
+  })
+}
+
+test('only auth-gate polls the auth status endpoint after a dropped socket', async (t) => {
+  const gated = createApp()
+  t.after(() => gated.dom.window.close())
+  await waitFor(() => gated.document.querySelectorAll('.srow').length === 3)
+  gated.ws.onclose({})
+  await waitFor(() => gated.calls.some((c) => c.path.endsWith('/auth/status')))
+
+  const other = createApp({ gate: 'dsh-login' })
+  t.after(() => other.dom.window.close())
+  await waitFor(() => other.document.querySelectorAll('.srow').length === 3)
+  const before = other.calls.length
+  other.ws.onclose({})
+  await sleep(50)
+  assert.equal(other.calls.slice(before).some((c) => c.path.includes('/auth/status')), false)
 })
 
 test('the danger confirm button and the stop button resolve to --danger-fill through the cascade', async (t) => {

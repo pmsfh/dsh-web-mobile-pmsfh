@@ -366,6 +366,14 @@ plugin adapts (see Compatibility).
   reader will not say "done" on its own and the message area must be browsed
   manually. The trigger semantics (final answer, empty turn, replayed
   history, subagents) will be revisited after real screen reader testing
+- Login gates do not share one login/logout contract: the Host recognises only
+  dsh-auth-gate, dsh-login, dsh-web-startup-auth, dsh-remote, dsh-auth-gateway,
+  dsh-frontgate and dsh-webui-auth, and uses each gate's own routes to sign out
+  and to return to its login page; for any other gate (including reverse-proxy
+  authentication) the sign-out entry is hidden and an expired session reloads
+  the current address for the gate to handle. Signing out ends only that gate's
+  own session; logins created through a DSH access link, QR code or device
+  pairing stay signed in
 - Single-user use is recommended: DSH itself does not separate accounts, so a
   shared deployment needs isolation in front
 

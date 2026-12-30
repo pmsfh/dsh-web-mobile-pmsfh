@@ -19,6 +19,7 @@ const RUNTIME_FILES = [
   'README.md',
   'client/client.js',
   'cordis.patch.yml',
+  'lib/gates.js',
   'lib/html-locale.js',
   'lib/index.js',
   'mobile/app.css',

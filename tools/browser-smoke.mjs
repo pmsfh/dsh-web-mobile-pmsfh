@@ -208,6 +208,13 @@ function startServer() {
       const ext = path.extname(file)
       const type = ext === '.css' ? 'text/css' : ext === '.js' ? 'text/javascript' : 'text/html'
       res.writeHead(200, { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-store' })
+      if (rel === 'index.html') {
+        // 真实宿主会给 <html> 打上检测到的门禁标记（lib/gates.js）；这个静态桩
+        // 按现用的 auth-gate 标，让设置面板的退出登录按钮走真实分支。
+        const html = fs.readFileSync(file, 'utf8').replace(/<html\b[^>]*>/i, (tag) => tag.replace(/>$/, ' data-gate="auth-gate">'))
+        res.end(html)
+        return
+      }
       res.end(fs.readFileSync(file))
     })
     server.on('error', reject)

@@ -499,6 +499,8 @@ declare global {
     __dshwm?: any
     /** Registration facade; non-optional here because a bundle only runs after it is installed. */
     __ModuleLoader__: ClientModuleLoaderTarget
+    /** dsh-auth-gateway 注入的部署子路径（根路径为 ""）。 */
+    __dshAuthGatewayBasePath__?: string
   }
 }
 

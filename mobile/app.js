@@ -1620,9 +1620,52 @@
   }
 
   // 【视图层】登录门辅助、设置面板与图标工厂
-  // ── auth：dsh-auth-gate 会话辅助 ────────────────────────────
-  // 移动页在 gate 之后：未登录时导航会被 302 到登录页，但页面内的 fetch/WS
-  // 只会收到 401。这里统一做「过期即回登录页」与「退出登录」。
+  // ── auth：登录门会话辅助 ────────────────────────────────────
+  // 移动页在登录门之后：未登录时导航会被 302 到登录页，但页面内的 fetch/WS
+  // 只会收到 401。门禁插件没有统一的登录/登出契约，宿主按包名识别后把 id
+  // 写在 <html data-gate="…"> 上（lib/gates.js）；这里按表走各家的登出与
+  // 登录页。未识别（含反向代理类门禁）或不在表里的门禁：隐藏退出登录，
+  // 过期时重载当前地址，由门禁自己 302 到登录页。
+  var Gates = (function () {
+    /** @typedef {{ logout: string, after: string | null, login: (next: string) => string | null, status?: string }} GateAdapter */
+    // dsh-auth-gateway 按部署子路径拼登录/登出地址（根路径部署为 ""）；其余门禁
+    // 的固定路径在根路径下，不用这个前缀。
+    var gwBase = ''
+    try { gwBase = typeof window.__dshAuthGatewayBasePath__ === 'string' ? window.__dshAuthGatewayBasePath__ : '' } catch (e) {}
+    /** @type {Record<string, GateAdapter>} */
+    var TABLE = {
+      // logout：确认后 POST 的地址；after：登出完成后的整页落点（null 表示重载
+      // 当前地址）；login：会话过期后去的登录页（null 表示重载当前地址，由门禁
+      // 在导航上渲染登录页）；status：只有提供同形响应的门禁才配轮询。
+      'auth-gate': {
+        logout: '/auth/logout?next=' + encodeURIComponent('/dsh-web-mobile-pmsfh/'),
+        after: '/dsh-web-mobile-pmsfh/',
+        login: function (next) { return '/auth/login?next=' + encodeURIComponent(next) },
+        status: '/auth/status',
+      },
+      'dsh-login': { logout: '/api/auth/logout', after: '/login', login: function () { return '/login' } },
+      'web-startup-auth': { logout: '/api/auth/logout', after: '/login', login: function () { return '/login' } },
+      'dsh-remote': { logout: '/auth/logout', after: '/', login: function () { return '/' } },
+      'auth-gateway': {
+        logout: gwBase + '/login/logout',
+        after: gwBase + '/login',
+        login: function () { return gwBase + '/login' },
+      },
+      frontgate: {
+        logout: '/__gate/logout',
+        after: '/__gate/login',
+        login: function (next) { return '/__gate/login?next=' + encodeURIComponent(next) },
+      },
+      'webui-auth': {
+        logout: '/dsh-webui-auth/logout',
+        after: '/dsh-webui-auth/login',
+        login: function (next) { return '/dsh-webui-auth/login?next=' + encodeURIComponent(next) },
+      },
+    }
+    var id = ''
+    try { id = String(document.documentElement.getAttribute('data-gate') || '') } catch (e) {}
+    return { id: id, adapter: Object.prototype.hasOwnProperty.call(TABLE, id) ? TABLE[id] : null }
+  })()
   var authRedirecting = false
   var lastAuthCheck = 0
   function gotoLogin() {
@@ -1630,12 +1673,28 @@
     authRedirecting = true
     // hash 里的会话深链也要带回登录门，登录后回到原会话而不是列表。
     var next = (location.pathname || '/dsh-web-mobile-pmsfh/') + (location.hash || '')
-    location.href = '/auth/login?next=' + encodeURIComponent(next)
+    var a = Gates.adapter
+    var url = a ? a.login(next) : null
+    if (url) location.href = url
+    else location.reload()
+  }
+  function logoutGate() {
+    var a = Gates.adapter
+    if (!a) return
+    var after = a.after
+    fetch(a.logout, { method: 'POST', credentials: 'same-origin', redirect: 'manual' })
+      .catch(function () {})
+      .then(function () {
+        if (after) location.replace(after)
+        else location.reload()
+      })
   }
   function checkAuth() {
+    var a = Gates.adapter
+    if (!a || !a.status) return
     if (Date.now() - lastAuthCheck < 10000) return
     lastAuthCheck = Date.now()
-    fetch('/auth/status', { headers: { accept: 'application/json' }, cache: 'no-store' })
+    fetch(a.status, { headers: { accept: 'application/json' }, cache: 'no-store' })
       .then(function (r) { return r.ok ? r.json() : null })
       .then(function (v) { if (v && v.authenticated === false) gotoLogin() })
       .catch(function () {})
@@ -1695,24 +1754,23 @@
       })
       sheet.appendChild(ar)
     }
-    var out = el('button', 'sheet-item danger', T.logout)
-    out.addEventListener('click', function () {
-      // 登出丢掉的是整个会话上下文，误触不可逆：先过确认弹层（复用确认框管线，
-      // 与删除工作区同款），取消则留在设置面板。确认后再提交。
-      confirmDialog(T.logoutTitle, T.logoutDesc, T.logout, function () {
-        // 不能用原生 form POST：本页带 Referrer-Policy: no-referrer，Chrome 对这种页面
-        // 的表单提交会发 Origin: null，DSH 0.3 的来源检查把它当跨站请求直接 403，退出
-        // 就静默失效（0.2.2 由门禁外层处理，没有这层检查）。同源 fetch 照带 cookie，
-        // 登出后整页导航回入口：未登录时门禁 302 到登录页。
-        var next = '/dsh-web-mobile-pmsfh/'
-        fetch('/auth/logout?next=' + encodeURIComponent(next), {
-          method: 'POST',
-          credentials: 'same-origin',
-          redirect: 'manual',
-        }).catch(function () {}).then(function () { location.replace(next) })
+    // 只有识别到的门禁才给退出入口：未识别（含反向代理类门禁）时不能假设
+    // 谁的登出接口，宁可隐藏也不放一个点了没反应的按钮。
+    if (Gates.adapter) {
+      var out = el('button', 'sheet-item danger', T.logout)
+      out.addEventListener('click', function () {
+        // 登出丢掉的是整个会话上下文，误触不可逆：先过确认弹层（复用确认框管线，
+        // 与删除工作区同款），取消则留在设置面板。确认后再提交。
+        confirmDialog(T.logoutTitle, T.logoutDesc, T.logout, function () {
+          // 不能用原生 form POST：本页带 Referrer-Policy: no-referrer，Chrome 对这种页面
+          // 的表单提交会发 Origin: null，DSH 0.3 的来源检查把它当跨站请求直接 403，退出
+          // 就静默失效（0.2.2 由门禁外层处理，没有这层检查）。同源 fetch 照带 cookie，
+          // 登出后整页导航回登录页。
+          logoutGate()
+        })
       })
-    })
-    sheet.appendChild(out)
+      sheet.appendChild(out)
+    }
   }
   // 原地切换子页（设置 ⇄ 字号与字体）：对话框的可访问名称挂在 .sheet 壳上，
   // 跟着内容换；焦点挪回壳上，读屏会重新播报面板名。

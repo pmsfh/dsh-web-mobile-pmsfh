@@ -40,7 +40,9 @@ official code.
   states why); with no workspace only the workspace path is offered; opening a
   link to an archived or missing session states why and offers a button back
   to the session list; after a run ends, a session you have not opened shows
-  a steady green dot that clears once you open it
+  a steady green dot that clears once you open it (while the page is hidden
+  or unfocused, a completion is not marked read automatically; it is marked
+  once the session is visible and focused again)
 - **Conversations**: streaming output, collapsible reasoning, a notice when
   context is compacted; markdown and code block rendering with one-tap copy
   for code blocks, stop while generating, paginated history as you scroll up,
@@ -73,7 +75,8 @@ official code.
   grabber that can be dragged down to dismiss, with an explicit close button
   alongside, and dialogs are named after their
   panel titles; the header shows no connection indicator while connected and
-  a text pill only while reconnecting or disconnected; "Open desktop
+  shows a text pill (Connecting / Reconnecting / Disconnected) when the
+  connection is not healthy; "Open desktop
   version" at the bottom of the list applies to this browsing session only,
   and a floating "📱" button appears in the corner after switching to return to
   the mobile page; "Font & size" in the settings sheet offers a 10–22px text
@@ -89,8 +92,8 @@ official code.
 ## Quick Start
 
 Requirements: DSH `0.2.2` through `0.4`, prereleases included (see
-Compatibility); DSH 0.3 / 0.4 itself requires Node.js 26.13.1 or later, while the
-plugin requires Node.js 24 or later; pnpm is needed for the `dsh plugin` command —
+Compatibility); DSH 0.3 / 0.4 itself requires Node.js ^24.22.3 or >= 26.13.1,
+while the plugin requires Node.js 24 or later; pnpm is needed for the `dsh plugin` command —
 enable it through corepack or install it globally:
 
 ```bash
@@ -242,7 +245,7 @@ ride the mux connection; the rest are unary RPC):
 | Endpoint | Purpose |
 | --- | --- |
 | `session/list`/`session/create`/`session/prompt`/`session/cancel` | List/create/prompt/stop |
-| `session/selectModel` / `session/modelCatalog` | Model and reasoning level |
+| `session/selectModel` / `models/catalog` / `session/modelCatalog` | Model and reasoning level; the catalog tries `models/catalog` first and falls back to `session/modelCatalog` on older hosts |
 | `session/events` / `session/follow` | Paginated history and the live journal stream |
 | `workspace/create` / `workspace/rename` / `workspace/delete` | Workspace management |
 | `workspace/archiveSession` / `workspace/follow` | Archive sessions; workspace baseline stream |
@@ -255,6 +258,8 @@ ride the mux connection; the rest are unary RPC):
 | `$events/result` | Approval and question answers |
 
 Starting with 0.4, `workspaceFiles/list` and `workspaceFiles/readBytes` take a `location` absolute-path argument (older versions use `path`); the mobile page calls the 0.4 form first and falls back to the old shape on an argument error.
+
+The model catalog moved from `session/modelCatalog` to `models/catalog` in 0.2.3-alpha.4; the mobile page tries `models/catalog` first and only falls back to the old endpoint when it is missing (404 / not-found), not on authentication failures or timeouts.
 
 These are DSH-internal endpoints with no stability promise: when the check
 service is unavailable, the plugin returns 503 and does not let the request

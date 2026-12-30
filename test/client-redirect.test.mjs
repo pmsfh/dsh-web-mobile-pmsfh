@@ -49,15 +49,24 @@ function loadClient(options = {}) {
     language = 'zh-CN',
     legacy = false,
     badStorage = false,
+    positionArea = true,
+    anchorPosition = true,
   } = options
   const calls = []
   const warnings = []
   const elements = new Map()
   const bodyChildren = []
+  const headChildren = []
   const document = {
     body: {
       appendChild(node) {
         bodyChildren.push(node)
+        if (node.id) elements.set(node.id, node)
+      },
+    },
+    head: {
+      appendChild(node) {
+        headChildren.push(node)
         if (node.id) elements.set(node.id, node)
       },
     },
@@ -75,6 +84,13 @@ function loadClient(options = {}) {
     sessionStorage,
     navigator: { language },
     document,
+    CSS: {
+      supports(property) {
+        if (property === 'position-area') return positionArea
+        if (property === 'position-anchor') return anchorPosition
+        return false
+      },
+    },
     matchMedia(query) {
       return { matches: query.includes('pointer') ? coarse : narrow }
     },
@@ -89,7 +105,7 @@ function loadClient(options = {}) {
   vm.runInNewContext(source, sandbox, { filename: sourcePath })
   assert.ok(exported, 'client bundle should register through __ModuleLoader__')
   exported.apply()
-  return { calls, warnings, bodyChildren, elements, localStorage, sessionStorage, exported }
+  return { calls, warnings, bodyChildren, headChildren, elements, localStorage, sessionStorage, exported }
 }
 
 test('redirects a coarse, narrow phone that has not escaped', () => {
@@ -160,4 +176,46 @@ test('storage failures still redirect instead of blocking the page', () => {
   assert.deepEqual(r.calls, ['/dsh-web-mobile-pmsfh/'])
   assert.equal(r.bodyChildren.length, 0)
   assert.equal(r.warnings.length, 0)
+})
+
+test('injects the legacy anchor fallback for the three affected official-UI surfaces', () => {
+  const r = loadClient({ positionArea: false })
+  assert.equal(r.headChildren.length, 1)
+  const style = r.headChildren[0]
+  assert.equal(style.tagName, 'STYLE')
+  assert.equal(style.id, 'dsh-web-mobile-pmsfh-anchor-fallback')
+  for (const needle of [
+    '@supports not (position-area: top span-left)',
+    '[data-model-menu]',
+    'inset-area: top span-left',
+    'position-try: flip-inline',
+    '[role="dialog"][style*="--dsh-context"]',
+    'inset-area: top span-right',
+    '[style*="position-anchor"][style*="--dsh-hover-card"]',
+    'inset-area: inline-end span-block-end',
+    '[class*="compactStart"][style*="position-anchor"][style*="--dsh-hover-card"]',
+    'inset-area: inline-start span-block-end',
+  ]) assert.ok(style.textContent.includes(needle), `style should contain ${needle}`)
+})
+
+test('skips the anchor fallback when the browser supports position-area', () => {
+  const r = loadClient({ positionArea: true })
+  assert.equal(r.headChildren.length, 0)
+})
+
+test('skips the anchor fallback when the browser has no CSS anchor positioning at all', () => {
+  const r = loadClient({ positionArea: false, anchorPosition: false })
+  assert.equal(r.headChildren.length, 0)
+})
+
+test('does not duplicate the anchor fallback when apply runs again', () => {
+  const r = loadClient({ positionArea: false })
+  assert.equal(r.headChildren.length, 1)
+  r.exported.apply()
+  assert.equal(r.headChildren.length, 1)
+})
+
+test('does not inject the anchor fallback on the mobile page', () => {
+  const r = loadClient({ pathname: '/dsh-web-mobile-pmsfh/', coarse: true, narrow: true, positionArea: false })
+  assert.equal(r.headChildren.length, 0)
 })

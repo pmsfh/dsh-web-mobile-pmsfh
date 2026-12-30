@@ -40,10 +40,40 @@ window.__ModuleLoader__.load({
         }
         // Phone chose desktop for this session: give it a way back.
         if (escaped && coarse && narrow) addMobileFab()
+        installLegacyAnchorFallback()
       } catch (e) {
         // Redirect is best-effort; never block the official UI on a failure.
         console.warn('[dsh-web-mobile-pmsfh] redirect check failed', e)
       }
+    }
+
+    /**
+     * Chromium 125-128 lacks the modern `position-area` and
+     * `position-try-fallbacks` names used by DSH 0.4's official UI. Add the
+     * old `inset-area` / `position-try` aliases for the three surfaces whose
+     * primary placement needs them; the `@supports` gate keeps modern
+     * browsers untouched.
+     */
+    function installLegacyAnchorFallback() {
+      var css = window.CSS
+      if (!css || typeof css.supports !== 'function') return
+      // Before Chromium 125 the official UI has no CSS anchor positioning at
+      // all; these old aliases would not help there.
+      if (!css.supports('position-anchor', '--dsh-fallback')) return
+      if (css.supports('position-area', 'top span-left')) return
+      if (document.getElementById('dsh-web-mobile-pmsfh-anchor-fallback')) return
+      var style = document.createElement('style')
+      style.id = 'dsh-web-mobile-pmsfh-anchor-fallback'
+      style.textContent = [
+        '@supports not (position-area: top span-left) {',
+        '[data-model-menu] { inset-area: top span-left; position-try: flip-inline, flip-block, flip-block flip-inline; }',
+        '[role="dialog"][style*="--dsh-context"] { inset-area: top span-right; position-try: flip-block, flip-block flip-inline, flip-inline; }',
+        '[style*="position-anchor"][style*="--dsh-hover-card"] { inset-area: inline-end span-block-end; }',
+        '[class*="compactStart"][style*="position-anchor"][style*="--dsh-hover-card"] { inset-area: inline-start span-block-end; }',
+        '}',
+      ].join('\n')
+      var host = document.head || document.documentElement
+      if (host && typeof host.appendChild === 'function') host.appendChild(style)
     }
 
     function addMobileFab() {

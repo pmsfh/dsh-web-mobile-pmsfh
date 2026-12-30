@@ -86,6 +86,8 @@ sudo systemctl restart dsh-web
 
 会话行首的未读绿灯依赖 DSH 的 `sessionStatus/follow` / `sessionStatus/mark`（0.2.3 起提供）；0.2.2 没有该接口，改为页面内本地判定，只覆盖页面打开期间看到的运行结束，刷新或关页后不保留。
 
+浏览器兼容：官方桌面页在 Chromium 125–128 上会为模型菜单、上下文用量面板和会话悬停预览卡启用定位兼容修复；Chromium 129 及以上不受影响。Chromium 124 及更早没有 CSS 锚点定位，官方桌面页本身不在支持范围，请改用移动页或升级浏览器。其他菜单仅缺少贴边翻转兜底。
+
 ## 技术栈
 
 Node.js 24+ · DeepSeek Harness `0.2.2` ~ `0.4` · Cordis 插件 · 原生 JavaScript
@@ -101,7 +103,7 @@ dsh-web-mobile-pmsfh/
 ├─ lib/
 │  ├─ index.js        host 侧：静态路由与登录门校验
 │  └─ html-locale.js  首帧 HTML 的中英标题与 lang
-├─ client/client.js   桌面端：窄屏设备跳转到移动页
+├─ client/client.js   桌面端：窄屏设备跳转与旧浏览器定位回退
 ├─ mobile/            移动页
 │  ├─ index.html
 │  ├─ app.js / app.css
@@ -125,7 +127,7 @@ dsh-web-mobile-pmsfh/
 | --- | --- |
 | `lib/index.js` | host 侧：注册 `/dsh-web-mobile-pmsfh/` 下的静态路由，全部置于 DSH 登录门之后——0.2.3+ 由 DSH 路由鉴权放行后再进 handler（页面入口的顶层导航降级给登录门守卫，由它 302 到登录页），0.2.2 回退到 `connection.admit` 校验 |
 | `lib/html-locale.js` | host 侧：优先按本机语言 cookie，否则按 `Accept-Language` 选定首帧 HTML 的 `lang` 与标题，与页面自身的语言判定一致 |
-| `client/client.js` | 桌面端注入：把触屏窄屏（coarse pointer 且视口 ≤ 768px）从官方界面跳转过来 |
+| `client/client.js` | 桌面端注入：把触屏窄屏（coarse pointer 且视口 ≤ 768px）从官方界面跳转过来；在 Chromium 125–128 上为官方页补充模型菜单、上下文用量面板和悬停预览卡的定位回退 |
 | `mobile/` | 独立移动页：原生 JS 单页应用，不加载官方前端、不走打包器 |
 
 移动页与 DSH 的通信全部走 DSH 自身的 wire 协议（Typert Gateway），没有插件私有端点：

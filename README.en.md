@@ -166,6 +166,13 @@ The row green dot for unread completions relies on DSH's
 covers completions seen while the page stays open; it does not survive a
 reload or a closed page.
 
+Browser compatibility: on Chromium 125–128, the official desktop page gets
+positioning fallbacks for the model menu, context-usage panel, and session
+hover preview cards; Chromium 129 and later are unaffected. Chromium 124 and
+earlier have no CSS anchor positioning, so the official desktop page is out
+of scope there; use the mobile page or a newer browser. Other menus only lose
+edge-flip fallbacks.
+
 ## Tech Stack
 
 Node.js 24+ · DeepSeek Harness `0.2.2` ~ `0.4` · Cordis plugin · vanilla
@@ -182,7 +189,7 @@ dsh-web-mobile-pmsfh/
 ├─ lib/
 │  ├─ index.js        host half: static routes behind the login gate
 │  └─ html-locale.js  first-frame HTML title and lang for both languages
-├─ client/client.js   desktop client: redirect narrow screens to the mobile page
+├─ client/client.js   desktop client: narrow-screen redirect and legacy-browser positioning fallbacks
 ├─ mobile/            mobile page
 │  ├─ index.html
 │  ├─ app.js / app.css
@@ -207,7 +214,7 @@ profile's layer stack:
 | --- | --- |
 | `lib/index.js` | Host half: static routes behind the DSH login gate — on 0.2.3+ DSH authenticates the route and hands the admitted Peer to the handler (top-level navigations to the page entries are handed to the login gate's guard, which 302s to the login page); on 0.2.2 the handler falls back to the `connection.admit` check |
 | `lib/html-locale.js` | Host half: picks the first-frame HTML `lang` and title from the saved language cookie when present, otherwise `Accept-Language`, matching the page's own language choice |
-| `client/client.js` | Client half: bounces narrow touch screens (coarse pointer, ≤ 768px) to the mobile page |
+| `client/client.js` | Client half: bounces narrow touch screens (coarse pointer, ≤ 768px) to the mobile page; on Chromium 125–128, adds positioning fallbacks for the official model menu, context-usage panel, and hover preview cards |
 | `mobile/` | The mobile page: a vanilla JS single-page app, no official frontend, no bundler |
 
 The mobile page talks to DSH exclusively through DSH's own wire protocol

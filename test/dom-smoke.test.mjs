@@ -3440,6 +3440,59 @@ for (const [gate, endpoint] of LOGOUT_CASES) {
   })
 }
 
+test('a 401 during sign-out does not hijack the logout redirect', async (t) => {
+  const app = createApp({ gate: 'frontgate', rpc: {
+    'workspaceFiles/list': () => ({ entries: [{ name: 'a.txt', type: 'file' }] }),
+    'workspaceFiles/readBytes': () => ({ __status: 401 }),
+  } })
+  t.after(() => app.dom.window.close())
+  await openChat(app)
+  emitSnapshot(app, [])
+  await waitFor(() => app.document.querySelector('.c-attach'))
+
+  // 登出请求挂起：确认后页面停在「退出中」，模拟响应还没回来的窗口。
+  const real = app.window.fetch.bind(app.window)
+  let release = null
+  const held = new Promise((resolve) => { release = resolve })
+  const logouts = []
+  app.window.fetch = (url, init = {}) => {
+    if (String(url) === '/__gate/logout') {
+      logouts.push(String(url))
+      return held.then(() => ({ ok: false, status: 302, headers: { get: () => null }, json: async () => ({}) }))
+    }
+    return real(url, init)
+  }
+
+  app.document.querySelector('.hd button[aria-label="More"]').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item.danger'))
+  app.document.querySelector('.sheet .sheet-item.danger').click()
+  await waitFor(() => app.document.querySelector('.cs-confirm .btn-primary'))
+  app.document.querySelector('.cs-confirm .btn-primary').click()
+  await waitFor(() => logouts.length === 1)
+
+  // 登出后 cookie 已清，仍在路上的 RPC 回 401：它走的 gotoLogin 不能抢导航。
+  const realEncode = app.window.encodeURIComponent
+  const targets = []
+  app.window.encodeURIComponent = (value) => {
+    if (typeof value === 'string' && value.startsWith('/dsh-web-mobile-pmsfh/')) targets.push(value)
+    return realEncode(value)
+  }
+  t.after(() => { app.window.encodeURIComponent = realEncode })
+  app.document.querySelector('.c-attach').click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  ;[...app.document.querySelectorAll('.sheet .sheet-item')].find((b) => b.textContent.includes('Download')).click()
+  await waitFor(() => app.document.querySelector('.sheet .sheet-item'))
+  app.document.querySelector('.sheet .sheet-item').click()
+  await waitFor(() => app.calls.some((c) => c.path.endsWith('workspaceFiles/readBytes')))
+  await sleep(30)
+  assert.deepEqual(targets, [], 'the 401 does not build a competing login redirect')
+
+  // 登出响应回来，唯一一次导航来自退出落点。
+  release()
+  await waitFor(() => navErrors(app).length >= 1)
+  assert.equal(navErrors(app).length, 1)
+})
+
 test('only auth-gate polls the auth status endpoint after a dropped socket', async (t) => {
   const gated = createApp()
   t.after(() => gated.dom.window.close())

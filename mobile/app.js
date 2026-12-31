@@ -1682,6 +1682,10 @@
     var a = Gates.adapter
     if (!a) return
     var after = a.after
+    // 退出期间关掉 401 抢跳：登出清掉 cookie 后，仍在路上的请求会回 401，
+    // 它们走的 gotoLogin 会和这里的 location.replace 抢导航（落到带 next
+    // 的登录页，每次不一致）。退出落点只由本函数决定。
+    authRedirecting = true
     fetch(a.logout, { method: 'POST', credentials: 'same-origin', redirect: 'manual' })
       .catch(function () {})
       .then(function () {

@@ -139,8 +139,8 @@ the page is closed and reopened.
 | DSH | Status |
 | --- | --- |
 | `0.2.2` line (`0.2.2-rc.1` through `0.2.2`) | Supported; tested on `rc.1`, `rc.2`, `rc.3`, `rc.4`, `rc.5` |
-| `0.3` line (alpha prereleases through rc) | Inside the declared range; `0.3.0-rc.1` and `0.3.0-rc.2` passed a real temporary-instance test; later 0.3.x releases are untested individually |
-| `0.4` line (alpha prereleases through rc) | Inside the declared range; `0.4.0-rc.1` adapted and passed an isolated-instance run (default 30/30, extended 33/33); other 0.4 prereleases not tested individually |
+| `0.3` line (alpha prereleases through rc) | Inside the declared range; `0.3.0-rc.1`, `0.3.0-rc.2` and `0.3.0-rc.4` passed a real temporary-instance test; other 0.3.x releases are untested individually |
+| `0.4` line (alpha prereleases through rc) | Inside the declared range; `0.4.0-rc.1` and `0.4.0-rc.2` adapted and passed an isolated-instance run (default 30/30, extended 33/33); other 0.4 prereleases not tested individually |
 | `0.5.0` and later | Outside the declared range; endpoint signatures may change |
 
 At install time the DSH version is checked against `engines.dsh` in
@@ -175,6 +175,7 @@ clone and run.
 dsh-web-mobile-pmsfh/
 ├─ lib/
 │  ├─ index.js        host half: static routes behind the login gate
+│  ├─ gates.js        host half: login-gate detection and page marker
 │  └─ html-locale.js  first-frame HTML title and lang for both languages
 ├─ client/client.js   desktop client: narrow-screen redirect and legacy-browser positioning fallbacks
 ├─ mobile/            mobile page
@@ -200,6 +201,7 @@ profile's layer stack:
 | Part | Role |
 | --- | --- |
 | `lib/index.js` | Host half: static routes behind the DSH login gate — on 0.2.3+ DSH authenticates the route and hands the admitted Peer to the handler (top-level navigations to the page entries are handed to the login gate's guard, which 302s to the login page); on 0.2.2 the handler falls back to the `connection.admit` check |
+| `lib/gates.js` | Host half: detects the loaded login gate (seven-package list) and writes its id into the first-frame HTML's `<html data-gate="…">`; left unwritten when no gate matches, which hides the page's sign-out entry |
 | `lib/html-locale.js` | Host half: picks the first-frame HTML `lang` and title from the saved language cookie when present, otherwise `Accept-Language`, matching the page's own language choice |
 | `client/client.js` | Client half: bounces narrow touch screens (coarse pointer, ≤ 768px) to the mobile page; on Chromium 125–128, adds positioning fallbacks for the official model menu, context-usage panel, and hover preview cards |
 | `mobile/` | The mobile page: a vanilla JS single-page app, no official frontend, no bundler |
@@ -273,9 +275,10 @@ plugin adapts (see Compatibility).
 
 ## Security
 
-- No account system of its own: unauthenticated access to the plugin page is
-  rejected by DSH's login check (401); if that check service is unavailable,
-  the plugin returns 503 and does not let the request through
+- No account system of its own: signed-out access to the plugin page is
+  stopped by DSH or the login gate (pages go to the login page, API calls
+  return 401); if the check service is unavailable, the plugin returns 503 and
+  does not let the request through
 - When exposing the service through a reverse proxy, add authentication at the
   proxy layer (Basic Auth / OIDC / mTLS) and do not expose the DSH port
   directly to the internet
@@ -297,7 +300,7 @@ plugin adapts (see Compatibility).
 
 ## Self-check & Troubleshooting
 
-- The plugin page bounces back to the DSH login page: not signed in or the
+- The plugin page bounces back to a login page: not signed in or the
   session expired — sign in on the main site first
 - The plugin page returns 503 (body `authentication unavailable`, the same
   text as DSH's own 503): DSH's login-check service is unavailable, the plugin
@@ -345,8 +348,8 @@ plugin adapts (see Compatibility).
 - Trusted Types are not enabled in the CSP: chat content is rendered by
   markdown-it and attached via innerHTML assignments in app.js; safety relies
   on render-time whitelisting (validateLink) and escaping rather than a
-  runtime policy. require-trusted-types-for stays off until the rendering
-  chain ships trusted-types support
+  runtime policy. `require-trusted-types-for 'script'` stays off until the
+  rendering chain ships trusted-types support
 - No one-shot screen reader announcement when a turn finishes: the message
   area carries `role=log` but live announcements are explicitly off
   (`aria-live=off`), so streaming slices do not interrupt the reader; the

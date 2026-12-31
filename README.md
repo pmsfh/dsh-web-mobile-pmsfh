@@ -81,8 +81,8 @@ sudo systemctl restart dsh-web
 | DSH | 状态 |
 | --- | --- |
 | `0.2.2` 系列（`0.2.2-rc.1` 至 `0.2.2`） | 已适配，`rc.1` / `rc.2` / `rc.3` / `rc.4` / `rc.5` 实测 |
-| `0.3` 系列（alpha 预发布至 rc） | 声明范围内；`0.3.0-rc.1` / `0.3.0-rc.2` 已在临时隔离实例实测通过；后续 0.3.x 未逐个实测 |
-| `0.4` 系列（alpha 预发布至 rc） | 声明范围内；`0.4.0-rc.1` 已完成接口适配并在隔离实例实测通过（默认 30/30、扩展 33/33），其余 0.4 预发布未逐一实测 |
+| `0.3` 系列（alpha 预发布至 rc） | 声明范围内；`0.3.0-rc.1` / `0.3.0-rc.2` / `0.3.0-rc.4` 已在临时隔离实例实测通过；其余 0.3.x 未逐个实测 |
+| `0.4` 系列（alpha 预发布至 rc） | 声明范围内；`0.4.0-rc.1` / `0.4.0-rc.2` 已完成接口适配并在隔离实例实测通过（默认 30/30、扩展 33/33），其余 0.4 预发布未逐一实测 |
 | `0.5.0` 及以后 | 不在声明范围，端点签名可能变动 |
 
 安装时按 `package.json` 的 `engines.dsh`（`>=0.2.2-rc.1 <0.5.0-0`）核对 DSH 版本，预发布同样纳入匹配；各 DSH 版本对 Node.js 的要求以 DSH 自身声明为准。
@@ -105,6 +105,7 @@ Node.js 24+ · DeepSeek Harness `0.2.2` ~ `0.4` · Cordis 插件 · 原生 JavaS
 dsh-web-mobile-pmsfh/
 ├─ lib/
 │  ├─ index.js        host 侧：静态路由与登录门校验
+│  ├─ gates.js        host 侧：登录门禁插件识别与页面标记
 │  └─ html-locale.js  首帧 HTML 的中英标题与 lang
 ├─ client/client.js   桌面端：窄屏设备跳转与旧浏览器定位回退
 ├─ mobile/            移动页
@@ -129,6 +130,7 @@ dsh-web-mobile-pmsfh/
 | 组件 | 职责 |
 | --- | --- |
 | `lib/index.js` | host 侧：注册 `/dsh-web-mobile-pmsfh/` 下的静态路由，全部置于 DSH 登录门之后——0.2.3+ 由 DSH 路由鉴权放行后再进 handler（页面入口的顶层导航降级给登录门守卫，由它 302 到登录页），0.2.2 回退到 `connection.admit` 校验 |
+| `lib/gates.js` | host 侧：按已加载插件识别登录门禁（七家白名单），把门禁 id 写入首帧 HTML 的 `<html data-gate="…">`；未识别时不写，页面随之隐藏退出登录 |
 | `lib/html-locale.js` | host 侧：优先按本机语言 cookie，否则按 `Accept-Language` 选定首帧 HTML 的 `lang` 与标题，与页面自身的语言判定一致 |
 | `client/client.js` | 桌面端注入：把触屏窄屏（coarse pointer 且视口 ≤ 768px）从官方界面跳转过来；在 Chromium 125–128 上为官方页补充模型菜单、上下文用量面板和悬停预览卡的定位回退 |
 | `mobile/` | 独立移动页：原生 JS 单页应用，不加载官方前端、不走打包器 |
@@ -188,7 +190,7 @@ dsh-web-mobile-pmsfh/
 
 ## 安全
 
-- 不自带账号体系：未登录访问插件页被 DSH 登录校验拦下（401）；校验服务不可用时返回 503，不放行
+- 不自带账号体系：未登录访问插件页由 DSH 或门禁插件拦下（页面跳登录页，接口请求回 401）；校验服务不可用时返回 503，不放行
 - 经反向代理对外暴露时，在代理层加认证（Basic Auth / OIDC / mTLS），不要把 DSH 端口直接暴露公网
 - 模型输出经 markdown-it 渲染（`html: false`），链接限定
   `http/https/mailto`；HTML 响应带 CSP、nosniff、no-referrer 与
@@ -204,7 +206,7 @@ dsh-web-mobile-pmsfh/
 
 ## 自检与排查
 
-- 打不开插件页、被带回 DSH 登录页：未登录或会话过期，先在主站登录
+- 打不开插件页、被带回登录页：未登录或会话过期，先在主站登录
 - 插件页返回 503（正文 `authentication unavailable`，与 DSH 自带的 503 一致）：DSH
   登录校验服务不可用，插件拒绝放行并写一行 DSH 日志，先恢复 DSH 本体；升级到
   `0.2.3` 系列后插件页与静态资源返回 503 而主站正常，说明插件版本早于 `0.2.3` 适配，
@@ -230,7 +232,7 @@ dsh-web-mobile-pmsfh/
   需等插件适配
 - CSP 未启用 Trusted Types：聊天正文经 markdown-it 渲染后由 app.js 的
   innerHTML 赋值上屏，安全依赖渲染前白名单（validateLink）与转义，而非
-  运行时策略；渲染链具备 trusted-types 适配前不开 require-trusted-types-for
+  运行时策略；渲染链具备 trusted-types 适配前不开 `require-trusted-types-for 'script'`
 - 回合结束没有一次性的读屏播报：消息区带 `role=log` 但显式关闭了实时播报
   （`aria-live=off`），流式分片不逐节点打断读屏；回合完成时读屏不会自动
   报「已完成」，需要手动浏览消息区。触发口径（定稿、空回合、重放历史、

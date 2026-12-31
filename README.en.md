@@ -19,82 +19,65 @@ official code.
 ## Features
 
 - **Sessions**: grouped by workspace and collapsible, plus "Ungrouped"; create,
-  rename, and delete workspaces — rename and delete live behind the workspace
-  row's ⋯ menu or a long-press, and deleting only removes a workspace from the
-  list, keeping the directory and session records, with its sessions moving to
-  "Ungrouped"; long-press a session or tap its ⋯ to open the session action
-  sheet with pin / unpin and archive, and the session page's ⋯ menu pins or
-  archives the open session — pinned rows float to the top of their group
-  (recency still orders within each tier), the preference stays in the local
-  browser, and archiving a pinned session clears its pin, including archive
-  updates synced from other devices; the search box above
-  the list filters sessions by title (searching overrides group folds;
-  tapping a group header in search results does not rewrite the fold
-  preference, and groups without matches are hidden entirely); the header
-  plus and the empty-state button first ask whether to create a workspace or
-  a session — a new workspace picks its folder through an inline directory
-  browser and is created together with its session, while a new session only
-  picks an existing workspace; permission defaults to "Workspace Write" (Read
-  Only / Workspace Write / Full access; the Full access option carries the
-  risk tone and requires a risk confirmation, and a disabled create button
-  states why); with no workspace only the workspace path is offered; opening a
-  link to an archived or missing session states why and offers a button back
-  to the session list; after a run ends, a session you have not opened shows
-  a steady green dot that clears once you open it (while the page is hidden
-  or unfocused, a completion is not marked read automatically; it is marked
-  once the session is visible and focused again)
+  rename, and delete workspaces (deleting only removes the entry from the list,
+  keeping the directory and session records, with its sessions moving to
+  "Ungrouped"); long-press a session or tap its ⋯ to pin / archive it, and the
+  session page menu does the same for the open session — pinned rows float to
+  the top of their group (the preference stays in the local browser), and
+  archiving clears the pin; the search box filters sessions by title (searching
+  ignores group folds, and groups without matches are hidden); the create entry
+  first asks between a new workspace (inline directory browser, created together
+  with its session) and a new session (existing workspace only), with permission
+  defaulting to "Workspace Write" and Full access requiring a risk confirmation;
+  opening a link to an archived or missing session explains why and offers a way
+  back to the list; a session that finished running while unopened shows a
+  steady green dot that clears once opened (a completion is not marked read
+  while the page is hidden or unfocused, and is marked once the session is
+  visible and focused again)
 - **Conversations**: streaming output, collapsible reasoning, a notice when
-  context is compacted; markdown and code block rendering with one-tap copy
-  for code blocks, stop while generating, paginated history as you scroll up,
-  stick to the bottom with a one-tap return; the empty-conversation note sits
-  centered in the message area
-- **Slash commands**: typing `/` at the start of the composer opens this session's command catalog (name plus description, prefix filtering, Enter or tap to fill); sending a line that starts with a known command routes to command execution instead of the model; commands that do not declare attachment support refuse to send with attachments
-- **Attachments**: pick files on the device, upload for a receipt, and send them
-  with the next message through the official conversation attachment channel;
-  8 MB per file, removable before sending, not written to the workspace
-- **Approvals**: out-of-scope operations raise an approval card with allow
-  once, deny, later, or a custom command of your own; the card shows the
-  explanation plus the correlated tool call's command or file, with collapse
-  for long content and one-tap copy
+  context is compacted; markdown and code block rendering with one-tap copy;
+  stop while generating; paginated history as you scroll up, stick to the bottom
+  with a one-tap return
+- **Slash commands**: typing `/` at the start of the composer opens this
+  session's command catalog (prefix filtering, Enter or tap to fill); a line
+  starting with a known command routes to command execution instead of the
+  model; commands that do not declare attachment support refuse to send with
+  attachments
+- **Attachments**: pick files on the device, upload them, and send them with the
+  next message through the official conversation attachment channel; 8 MB per
+  file, removable before sending, not written to the workspace
+- **Approvals**: out-of-scope operations raise an approval card with allow once,
+  deny, later, or a custom command of your own; the card shows the explanation
+  plus the correlated tool call's command or file, with collapse for long
+  content and one-tap copy
 - **Pending requests**: questions and approvals count in the header no matter
   which page you are on; tap to open the conversation and handle it, and "Later"
   keeps the request available when you come back. After the page closes or the
-  connection drops, DSH re-delivers unhandled requests when the page opens
-  again
+  connection drops, DSH re-delivers unhandled requests when the page opens again
 - **Models**: switch model and reasoning level within a session; a failed load
   shows the cause and offers retry
 - **Files**: list and download workspace files, read-only
-- **Interface**: Chinese and English — the browser language is used unless a
-  choice was made in the settings sheet, where "Language" switches between
-  中文 and English and saves it on the device (the page reloads to apply);
-  light and dark follow
-  the system; the composer rides above the soft keyboard, and with a mouse or
-  trackpad Enter sends while Shift+Enter breaks the line; overlays share one
-  focus scheme — the background is not interactive while open, Tab and Esc are
-  bounded, focus returns to where it was on close, bottom sheets carry a top
-  grabber that can be dragged down to dismiss, with an explicit close button
-  alongside, and dialogs are named after their
-  panel titles; the header shows no connection indicator while connected and
-  shows a text pill (Connecting / Reconnecting / Disconnected) when the
-  connection is not healthy; "Open desktop
-  version" at the bottom of the list applies to this browsing session only,
-  and a floating "📱" button appears in the corner after switching to return to
-  the mobile page; "Font & size" in the settings sheet offers a 10–22px text
-  size stepper (default 14px, adjusted with − / +) and three font families
-  (system, serif, monospace) for conversation text, the session list and
-  inputs; option rows inside panels scale with the size too (they stay on the
-  system font), while
-  the header, buttons and panel shells keep their size — and the choice is
-  saved on the device;
-  uses the existing DSH login state with guidance when it expires and a
-  sign-out action
+- **Interface**: Chinese and English, following the browser unless chosen in the
+  settings sheet and saved in the local browser (the page reloads to apply);
+  light and dark follow the system; the composer rides above the soft keyboard,
+  and with a mouse or trackpad Enter sends while Shift+Enter breaks the line;
+  overlays share one focus scheme (the background is not interactive, Tab and
+  Esc are bounded, focus returns on close, bottom sheets can be dragged down to
+  dismiss); the header shows a text pill (Connecting / Reconnecting /
+  Disconnected) when the connection is not healthy; "Open desktop version" at
+  the bottom of the list applies to this browsing session only, and a floating
+  "📱" button returns to the mobile page; the settings sheet offers a 10–22px
+  text size (default 14px) and three font families (system, serif, monospace)
+  for conversation text, the session list and inputs, with option rows scaling
+  along (the choice is saved in the local browser); uses the existing DSH login
+  state with guidance when it expires and a sign-out action
 
 ## Quick Start
 
-Requirements: DSH `0.2.2` through `0.4`, prereleases included (see
-Compatibility); DSH 0.3 / 0.4 itself requires Node.js ^24.22.3 or >= 26.13.1,
-while the plugin requires Node.js 24 or later; pnpm is needed for the `dsh plugin` command —
-enable it through corepack or install it globally:
+Requirements: DSH `0.2.2` line, `0.3` and `0.4` lines, prereleases included
+(see Compatibility); DSH 0.3 / 0.4 itself requires Node.js ^24.22.3 or >=
+26.13.1, while the plugin requires Node.js 24 or later; pnpm is needed for
+the `dsh plugin` command — enable it through corepack or install it globally:
 
 ```bash
 corepack enable
@@ -106,7 +89,7 @@ or
 npm i -g pnpm
 ```
 
-Once pnpm is available, install the plugin one of two ways; after installing,
+Once pnpm is available, install the plugin one of three ways; after installing,
 restart DSH, adjusting the restart command to how your deployment runs it.
 
 ### Option 1: Install from npm
@@ -126,6 +109,11 @@ inside it:
 git clone https://github.com/renlang119/dsh-web-mobile-pmsfh.git
 dsh plugin --profile web add ./dsh-web-mobile-pmsfh
 ```
+
+### Option 3: Install from the plugin marketplace
+
+With the plugin marketplace (dshmarket) installed, open **Plugins → Plugin
+Market**, search for `dsh-web-mobile-pmsfh` and install.
 
 The `dsh plugin` command above installs the plugin for the server started by
 `dsh web`. The DSH desktop client manages its own plugins; to use it there too,
@@ -151,7 +139,6 @@ the page is closed and reopened.
 | DSH | Status |
 | --- | --- |
 | `0.2.2` line (`0.2.2-rc.1` through `0.2.2`) | Supported; tested on `rc.1`, `rc.2`, `rc.3`, `rc.4`, `rc.5` |
-| `0.2.3` line (alpha prereleases through the final release) | Inside the declared range; `0.2.3-alpha.3` tested, with the login gate now admitted by DSH's route authentication; earlier alphas and the final release are untested and get retested once released |
 | `0.3` line (alpha prereleases through rc) | Inside the declared range; `0.3.0-rc.1` and `0.3.0-rc.2` passed a real temporary-instance test; later 0.3.x releases are untested individually |
 | `0.4` line (alpha prereleases through rc) | Inside the declared range; `0.4.0-rc.1` adapted and passed an isolated-instance run (default 30/30, extended 33/33); other 0.4 prereleases not tested individually |
 | `0.5.0` and later | Outside the declared range; endpoint signatures may change |
@@ -393,6 +380,9 @@ restart.
 git pull
 sudo systemctl restart dsh-web
 ```
+
+Installed from the plugin marketplace: update in **Plugins → Plugin Market →
+Installed**, then restart dsh-web.
 
 ## Uninstall
 

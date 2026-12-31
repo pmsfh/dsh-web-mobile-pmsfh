@@ -17,26 +17,9 @@
 
 // ── unary RPC envelope ─────────────────────────────────────────
 
-export interface RpcRequestEnvelope {
-  type: 'client-request'
-  rpcId: string
-  method: string
-  payload: { args: Record<string, unknown> }
-}
-
 export interface RpcError {
   message: string
   code?: string
-}
-
-export interface RpcResponseEnvelope {
-  type: 'server-response'
-  rpcId: string
-  result: {
-    ok: boolean
-    value?: unknown
-    error?: RpcError
-  }
 }
 
 // ── session/list ───────────────────────────────────────────────
@@ -170,18 +153,6 @@ export type SessionReadFrame = SessionReadBaselineFrame | SessionReadChangedFram
 
 // ── remote.mux socket frames ───────────────────────────────────
 
-export interface MuxOpenFrame {
-  type: 'open'
-  streamId: string
-  endpoint: string
-  payload: { args: Record<string, unknown> }
-}
-
-export interface MuxCancelFrame {
-  type: 'cancel'
-  streamId: string
-}
-
 /** Inbound item frames carry streamId + a frame body whose shape depends on the endpoint. */
 export interface MuxItemFrame {
   type: string
@@ -191,28 +162,6 @@ export interface MuxItemFrame {
 }
 
 // ── $events bus (waterfall) ────────────────────────────────────
-
-export interface EventsReadyFrame {
-  type: 'ready'
-  clientId: string
-  host?: unknown
-}
-
-export interface EventsEmitFrame {
-  type: 'emit'
-  event: string
-  args: unknown
-}
-
-export interface EventsWaterfallFrame {
-  type: 'waterfall'
-  event: string
-  eventId: string
-  agentId: string
-  request: unknown
-}
-
-export type EventsFrame = EventsReadyFrame | EventsEmitFrame | EventsWaterfallFrame
 
 /** POST /api/$events/result payload — answers a waterfall request. */
 export interface EventsResultArgs {
@@ -243,14 +192,6 @@ export interface DirectoryListResult {
 export interface FileUploadResult {
   receiptId?: string
   file?: unknown
-  [key: string]: unknown
-}
-
-/** workspaceFiles/list — files under the session-scoped workspace path. */
-export interface WorkspaceLocation {
-  /** Absolute path on the host (0.4+ requires this for list/readBytes); relative only with readBytes baseFile. */
-  path: string
-  hostId?: string
   [key: string]: unknown
 }
 

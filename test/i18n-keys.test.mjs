@@ -1,5 +1,6 @@
 // 静态对账：mobile/app.js 中每个 T.<key> 用点都必须在中文、英文两套词条里存在，
-// 两套键集合必须一致。tsc 与运行时测试都发现不了这类对象键缺失，故单列一条。
+// 两套键集合必须一致；反向也查——定义了却没有任何 T.<key> 或 descKey 引用的词条报错，
+// 只加词条不引用会被拦住。tsc 与运行时测试都发现不了这类对象键问题，故单列一条。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -10,16 +11,16 @@ const SRC_PATH = fileURLToPath(new URL('../mobile/app.js', import.meta.url))
 const src = fs.readFileSync(SRC_PATH, 'utf8')
 
 /** Blank out comments and quoted strings, keeping newlines and code shape. */
-function codeOnly(text) {
+function codeOnly(text, keepStrings = false) {
   let out = ''
   let quote = null
   for (let i = 0; i < text.length;) {
     const c = text[i]
     const n = text[i + 1]
     if (quote) {
-      if (c === '\\') { out += '  '; i += 2; continue }
-      if (c === quote) { quote = null; out += ' '; i++; continue }
-      out += c === '\n' ? '\n' : ' '
+      if (c === '\\') { out += keepStrings ? text.slice(i, i + 2) : '  '; i += 2; continue }
+      if (c === quote) { quote = null; out += keepStrings ? c : ' '; i++; continue }
+      out += keepStrings ? c : c === '\n' ? '\n' : ' '
       i++
       continue
     }
@@ -36,7 +37,7 @@ function codeOnly(text) {
       out += '  '; i += 2
       continue
     }
-    if (c === "'" || c === '"' || c === '`') { quote = c; out += ' '; i++; continue }
+    if (c === "'" || c === '"' || c === '`') { quote = c; out += keepStrings ? c : ' '; i++; continue }
     out += c
     i++
   }
@@ -99,9 +100,11 @@ const staticUse = /T\.([A-Za-z_$][\w$]*)/g
 while ((m = staticUse.exec(code))) {
   if (!used.has(m[1])) used.set(m[1], lineOf(code, m.index))
 }
-const descKeyUse = /descKey:\s*'([^']+)'/g
-while ((m = descKeyUse.exec(src))) {
-  if (!used.has(m[1])) used.set(m[1], lineOf(src, m.index))
+// descKey 的值是字符串，要在去掉注释但保留字符串内容的文本上匹配；单双引号都认。
+const codeWithStrings = codeOnly(src, true)
+const descKeyUse = /descKey:\s*(['"])([^'"]+)\1/g
+while ((m = descKeyUse.exec(codeWithStrings))) {
+  if (!used.has(m[2])) used.set(m[2], lineOf(codeWithStrings, m.index))
 }
 
 const dynamic = []
@@ -117,6 +120,8 @@ test('every T key used in mobile/app.js exists in both locales', () => {
   const missingEn = [...used].filter(([k]) => !enSet.has(k)).map(([k, l]) => `${k} (line ${l})`)
   const onlyZh = Object.keys(zh).filter(k => !enSet.has(k))
   const onlyEn = Object.keys(en).filter(k => !zhSet.has(k))
+  // 反向：定义了却没人用的词条（T.<key> 与 descKey 都算用到）。
+  const unused = Object.keys(zh).filter(k => !used.has(k))
   const problems = []
   if (zhDupes.length) problems.push(`duplicate zh keys: ${zhDupes.join(', ')}`)
   if (enDupes.length) problems.push(`duplicate en keys: ${enDupes.join(', ')}`)
@@ -124,6 +129,7 @@ test('every T key used in mobile/app.js exists in both locales', () => {
   if (missingEn.length) problems.push(`used but missing in en: ${missingEn.join(', ')}`)
   if (onlyZh.length) problems.push(`zh-only keys: ${onlyZh.join(', ')}`)
   if (onlyEn.length) problems.push(`en-only keys: ${onlyEn.join(', ')}`)
+  if (unused.length) problems.push(`defined but unused keys: ${unused.join(', ')}`)
   assert.deepEqual(problems, [], `i18n key reconciliation failed:\n- ${problems.join('\n- ')}`)
 })
 

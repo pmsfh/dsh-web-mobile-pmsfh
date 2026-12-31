@@ -43,7 +43,9 @@
   /** @typedef {import('../types.d.ts').EventsResultArgs} EventsResultArgs */
   /** @typedef {import('../types.d.ts').RpcError} RpcError */
 
-  // 【数据层】词条表与语言判定
+  // ━━━━━━━━━━━━━━━━━━━━━━ 数据层 ━━━━━━━━━━━━━━━━━━━━━━
+
+  // 【词条表与语言判定】
   // ── i18n ────────────────────────────────────────────────────
   // 语言来源：本机显式选择（设置面板「语言」，见 LANG_KEY）优先；没选过则随
   // 浏览器。判定规则与服务端 pickDocLang 对齐：zh 开头走中文，其余英文，缺省
@@ -460,7 +462,7 @@
   var T = I18n.T
   var LANG_KEY = I18n.LANG_KEY
 
-  // 【数据层】markdown 渲染器与链接白名单
+  // 【markdown 渲染器与链接白名单】
   // ── markdown (vendored markdown-it 14.3.3; raw HTML disabled) ─────
   // vendor 固定在 14 线收官版 14.3.3：14.1.0 落后三个带安全修复的版本（linkify
   // inline rule 高 CPU 回归、fuzzy link 替换与链接引用定义的二次复杂度，其中
@@ -533,7 +535,7 @@
     try { return md.render(text) } catch (e) { return null }
   }
 
-  // 【数据层】DOM 元素工厂与空值归一
+  // 【DOM 元素工厂与空值归一】
   // ── tiny DOM helpers ────────────────────────────────────────
   /** @param {string} tag @param {string | null} [cls] @param {string | null} [text] @returns {any} generic element factory — callers narrow by usage */
   function el(tag, cls, text) {
@@ -545,7 +547,9 @@
   /** @param {any} s @returns {string} */
   function asString(s) { return String(s == null ? '' : s) }
 
-  // 【传输层】一元 RPC 与端点表
+  // ━━━━━━━━━━━━━━━━━━━━━━ 传输层 ━━━━━━━━━━━━━━━━━━━━━━
+
+  // 【一元 RPC 与端点表】
   // ── RPC layer ───────────────────────────────────────────────
   // rc.1: endpoint = <namespace>/<method>; payload always {args:{named}}.
   // Call sites keep the rc.2-era names/args; this table translates.
@@ -656,7 +660,7 @@
     }
   })()
 
-  // 【传输层】WebSocket 连接与逻辑流
+  // 【WebSocket 连接与逻辑流】
   // ── remote.mux: logical streams over one WebSocket ──────────
   // Internal event bus keeps the rc.2 handler registry shape: real frames and
   // probe-injected synthetic frames share the same dispatch.
@@ -930,7 +934,7 @@
     reconnectMux()
   })
 
-  // 【传输层】全局总线帧分发
+  // 【全局总线帧分发】
   // ── $events 全局总线帧 ──────────────────────────────────────
   /** @param {any} v */
   function onEventsFrame(v) {
@@ -949,7 +953,7 @@
     if (v.type === 'emit') { dispatchBus(v.event, v.args); return }
   }
 
-  // 【传输层】会话快照与增量帧
+  // 【会话快照与增量帧】
   // ── 会话 follow 流帧（session/follow）────────────────────────
   /**
    * Snapshot frames replace the visible tail window. Live events folded after
@@ -1090,7 +1094,7 @@
     paintComposer()
   }
 
-  // 【传输层】工作区基线与增量帧
+  // 【工作区基线与增量帧】
   // ── 工作区 follow 流（workspace/follow）：baseline + 增量 ────
   var STREAM_WS = 'ws'
   // 归档互斥的统一清理：归档集合变化后清掉置顶里的陈旧 id 并落盘。
@@ -1202,7 +1206,9 @@
     }
   }
 
-  // 【数据层】全局状态与折叠置顶存档
+  // ━━━━━━━━━━━━━━━━━━━━━━ 数据层 ━━━━━━━━━━━━━━━━━━━━━━
+
+  // 【全局状态与折叠置顶存档】
   // ── state ───────────────────────────────────────────────────
   /** @typedef {import('../types.d.ts').AppState} AppState */
   /** @type {AppState} */
@@ -1358,7 +1364,7 @@
     return t || T.untitled
   }
 
-  // 【数据层】时间格式化纯函数
+  // 【时间格式化纯函数】
   // ── 时间格式化（纯函数）─────────────────────────────────
   // 四个函数只读 T 与 zh，不碰 DOM 也不碰可变状态；依赖 chat 与 DOM 的
   // anchorTime 留在下面「in-chat time anchors」分节里，只通过 Time.<名字>() 取格式。
@@ -1479,7 +1485,7 @@
   }
   loadPinned()
 
-  // 【数据层】字号字体本机偏好
+  // 【字号字体本机偏好】
   // ── font prefs（设置面板「字号与字体」）──────────────────────
   // 纯本机偏好：移动页暂未接入宿主设置，落 localStorage。正文字号（整数
   // px）除以基准换算成 CSS 变量 --font-scale，全部阅读内容按同一倍率等比
@@ -1557,7 +1563,9 @@
   state.font = loadFontPrefs()
   applyFontPrefs()
 
-  // 【视图层】页头与连接指示
+  // ━━━━━━━━━━━━━━━━━━━━━━ 视图层 ━━━━━━━━━━━━━━━━━━━━━━
+
+  // 【页头与连接指示】
   // ── shared header ───────────────────────────────────────────
   /** @param {string} title @param {any} [opts] @returns {any} */
   function renderHead(title, opts) {
@@ -1617,7 +1625,9 @@
     return hd
   }
 
-  // 【视图层】登录门辅助、设置面板与图标工厂
+  // ━━━━━━━━━━━━━━━━━━━━━━ 交互层 ━━━━━━━━━━━━━━━━━━━━━━
+
+  // 【登录门认证与登出跳转】
   // ── auth：登录门会话辅助 ────────────────────────────────────
   // 移动页在登录门之后：未登录时导航会被 302 到登录页，但页面内的 fetch/WS
   // 只会收到 401。门禁插件没有统一的登录/登出契约，宿主按包名识别后把 id
@@ -1701,6 +1711,9 @@
       .then(function (v) { if (v && v.authenticated === false) gotoLogin() })
       .catch(function () {})
   }
+  // ━━━━━━━━━━━━━━━━━━━━━━ 视图层 ━━━━━━━━━━━━━━━━━━━━━━
+
+  // 【设置面板与字号语言页】
   // S2: 会话页的面板里有会话操作（归档当前会话），读屏名与标题跟随入口叫
   // 「更多」；列表页同一面板只有设置项，保持「设置」。判据用 state.view——
   // 聊天首帧快照到达前 chat 还没建好，跟着 currentChatId 会把读屏名播成
@@ -2025,6 +2038,7 @@
     location.reload()
   }
 
+  // 【图标工厂】
   // Header icons are inline SVG, not text glyphs: the visible ink of '⟳' and
   // '＋' sits at font-dependent offsets inside their em boxes (Android vs iOS
   // vs desktop fonts all differ), which produced a 1–2px misalignment that
@@ -2192,7 +2206,7 @@
     return b
   }
 
-  // 【视图层】列表渲染与分组
+  // 【列表渲染与分组】
   // ── list view ───────────────────────────────────────────────
   // 工作区基线未到时先不渲染列表：归档会话 id 只在 workspace/follow 的
   // baseline 里，提前渲染会让已归档会话闪一下再消失（2026-11-12 实测）。
@@ -2632,7 +2646,9 @@
     list.appendChild(dl)
   }
 
-  // 【交互层】会话行面板与归档
+  // ━━━━━━━━━━━━━━━━━━━━━━ 交互层 ━━━━━━━━━━━━━━━━━━━━━━
+
+  // 【会话行面板与归档】
   // ── session row sheet (long-press): archive ─────────────────
   // 归档共用路径：列表的长按面板与会话页菜单都走这里。回包整体替换归档集；
   // 从会话页归档的是当前会话，列表里已没有它，同页替换回列表路由——深链
@@ -2702,7 +2718,7 @@
     if (state.view === 'list') renderList()
   }
 
-  // 【交互层】工作区面板与重命名删除
+  // 【工作区面板与重命名删除】
   // ── workspace sheet (long-press group header): rename/delete ─
   function openWorkspaceSheet(/** @type {any} */ ws) {
     openSheet(function (/** @type {any} */ sheet) {
@@ -2784,7 +2800,7 @@
     box.appendChild(actions)
   }
 
-  // 【交互层】新建流程与权限落定
+  // 【新建流程与权限落定】
   // ── new-session sheet (workspace + permission; v2.5 adds inline
   //    workspace creation via directory browser, drops the Ungrouped
   //    create option) ─────────────────────────────────────────────
@@ -3294,6 +3310,9 @@
     })
   }
 
+  // ━━━━━━━━━━━━━━━━━━━━━━ 视图层 ━━━━━━━━━━━━━━━━━━━━━━
+
+  // 【聊天窗口状态与折叠辅助】
   // ══════════════════ chat view (phase 2) ═════════════════════
   //
   // Fold state per open chat: history window + live stitching by seq.
@@ -3398,7 +3417,9 @@
     return T.attachTitle
   }
 
-  // 【视图层】聊天渲染、流式折叠与滚动跟随
+  // ━━━━━━━━━━━━━━━━━━━━━━ 交互层 ━━━━━━━━━━━━━━━━━━━━━━
+
+  // 【聊天滚动跟随】
   // ── scroll follow (stick-to-bottom) ────────────────────────
   // A distance threshold alone loses the chase during fast streams: one big
   // delta pushes content past the threshold and following stops mid-answer.
@@ -3502,6 +3523,9 @@
     if (chat.box.scrollTop < edge) foldBack(FOLD_BATCH)
   }
 
+  // ━━━━━━━━━━━━━━━━━━━━━━ 视图层 ━━━━━━━━━━━━━━━━━━━━━━
+
+  // 【流式步骤气泡与工具卡】
   function stepKey(/** @type {any} */ turn, /** @type {any} */ step) { return turn + ':' + step }
 
   // Create or reuse the live assistant bubble for one step.
@@ -3749,6 +3773,7 @@
     }
   }
 
+  // 【事件折叠与整树渲染】
   // Fold one entry (history {event, view} or live mux frame) into the DOM.
   function turnErrorText(/** @type {any} */ reason) {
     var raw = reason && reason.error && reason.error.message
@@ -4119,6 +4144,9 @@
     }
   }
 
+  // ━━━━━━━━━━━━━━━━━━━━━━ 交互层 ━━━━━━━━━━━━━━━━━━━━━━
+
+  // 【斜杠命令清单与描述】
   /** 内建六条的描述走 i18n（官方英文原文/中文贴意），插件自定义命令用清单原文。 */
   /** 内建六条按 definitionId 识别（scoped 同名命令会覆盖内建名，按 name 匹配会套错描述）。 */
   /** @type {Record<string, {descKey: string}>} */
@@ -4143,6 +4171,7 @@
       if (chat && chat.id === sid && chat.input) chat.input.dispatchEvent(new Event('input', { bubbles: true }))
     }).catch(function (e) { console.warn('[commands]', e) })
   }
+  // 【打开会话、分页加载与错误态】
   function openChat(/** @type {any} */ id) {
     /** @type {any} */
     var app = document.getElementById('app')
@@ -4369,7 +4398,7 @@
 
   // ═══════════════ phase 3: composer / sheets / answers ════════════════
 
-  // 【交互层】即时提示
+  // 【即时提示】
   // ── toast ───────────────────────────────────────────────────
   /** @type {any} */
   var toastTimer = null
@@ -4398,7 +4427,7 @@
     toastTimer = setTimeout(function () { t.classList.remove('show') }, 2500)
   }
 
-  // 【交互层】弹层壳与焦点圈定
+  // 【弹层壳与焦点圈定】
   // ── shared modal shell（C2：六处 mask 统一收口）──────────────
   // Grabber, Escape, focus trapping (background and covered shells go
   // inert, Tab cycles inside), and focus return on close all live here;
@@ -4577,7 +4606,7 @@
     }
   })
 
-  // 【交互层】通用底部面板
+  // 【通用底部面板】
   // ── generic bottom sheet ────────────────────────────────────
   /** @type {any} */
   var sheetEl = null
@@ -4617,7 +4646,7 @@
     return shell.content
   }
 
-  // 【交互层】输入区与发送
+  // 【输入区与发送】
   // ── composer ────────────────────────────────────────────────
   // chat.composer fields live on the chat object: input, sendBtn, queueChip,
   // modelBtn, queueCount, running.
@@ -5014,7 +5043,7 @@
     chat.modelBtn.textContent = seat || cur.model
   }
 
-  // 【交互层】附件上传与工作区文件下载
+  // 【附件上传与工作区文件下载】
   // ── attach sheet: chat attachment OR workspace download ──────
   // 0.2.2 官方接口：fileUploads/upload 把文件作为聊天附件暂存，receiptId 随
   // 下一条 prompt 的 content file-part 发送；workspaceFiles/list|readBytes
@@ -5324,7 +5353,7 @@
       })
   }
 
-  // 【交互层】模型与推理等级面板
+  // 【模型与推理等级面板】
   // ── model sheet ─────────────────────────────────────────────
   // Composer model-seat label: "model · effort". rc.1: cur 来自投影
   // （{provider,model,reasoningEffort?}），目录 groups 只用来解析 effort 显示名。
@@ -5585,7 +5614,7 @@
     sheet.appendChild(box)
   }
 
-  // 【交互层】审批与提问待处理队列
+  // 【审批与提问待处理队列】
   // ── approvals / questions（rc.1：$events waterfall）──────────
   // waterfall 帧是 per-connection 的：帧到的时候用户不在那个会话，旧逻辑直接
   // return，服务端就一直等。现在一律先进全局待处理表（key = eventId），顶栏显示
@@ -5995,7 +6024,9 @@
   // 注意：rc.1 队列深度暂无流式来源（旧 session/queue 事件退役）——
   // queue chip 保持隐藏，不显示错误数字（已知降级，见技能参考）
 
-  // 【传输层】列表活性事件刷新
+  // ━━━━━━━━━━━━━━━━━━━━━━ 传输层 ━━━━━━━━━━━━━━━━━━━━━━
+
+  // 【列表活性事件刷新】
   // ── mux-driven list refresh ─────────────────────────────────
   // rc.1：列表活性事件 = $events 总线的 api-session/*（added/removed/
   // activity/status/error）。标题等投影变化随刷新重拉自然生效。
@@ -6061,7 +6092,9 @@
     scheduleRefresh()
   })
 
-  // 【交互层】页内路由与返回
+  // ━━━━━━━━━━━━━━━━━━━━━━ 交互层 ━━━━━━━━━━━━━━━━━━━━━━
+
+  // 【页内路由与返回】
   // ── routing ─────────────────────────────────────────────────
   // 页内返回走真实的历史后退：旧写法 location.hash='#/' 是往历史里
   // 「前进」一条，系统返回键会把用户重新带回会话页，列表 ⇄ 会话来回
@@ -6111,7 +6144,7 @@
   }
   window.addEventListener('hashchange', route)
 
-  // 【交互层】探针调试钩子
+  // 【探针调试钩子】
   // ── debug hook for probes: inject a synthetic mux frame ─────
   // Used by the Playwright probes to exercise approval/question modals
   // (real gated tools are not guaranteed to ask in every deployment).
@@ -6128,7 +6161,7 @@
     },
   }
 
-  // 【交互层】启动与视口适配
+  // 【启动与视口适配】
   // ── boot ────────────────────────────────────────────────────
   // Soft-keyboard fit: keep #app pinned to the VISUAL viewport height so the
   // composer rides above the keyboard (Chrome also honors the meta's
